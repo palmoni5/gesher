@@ -106,8 +106,20 @@ def measure(args, expected):
         row = observe(expected, label='prime-')
         if row.get('status') not in ('queued', 'in_progress') or row.get('conclusion') is not None:
             raise RuntimeError('Priming missed the active producer; no cache experiment established')
+        # Re-prime within the observed 60-second cache lifetime before the
+        # 90-second producer finishes. This wait is CI background measurement.
+        time.sleep(50)
+        row = observe(expected, row['id'], label='prime-late-')
+        if row.get('status') not in ('queued', 'in_progress') or row.get('conclusion') is not None:
+            raise RuntimeError('Late priming missed the active producer; no cache experiment established')
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf8') as out:
             out.write(f'producer_id={row["id"]}\n')
+        # Retain the observer's own token across completion: a consumer gets a
+        # different job token and need not share an Authorization-varying cache.
+        # These observations never assert a completion that the API did not show.
+        time.sleep(35)
+        observe(expected, row['id'], label='observer-after-producer-normal-')
+        observe(expected, row['id'], no_cache=True, label='observer-after-producer-no-cache-')
     else:
         if not args.producer_id:
             raise RuntimeError('The primed exact producer ID is required')
