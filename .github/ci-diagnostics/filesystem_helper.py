@@ -11,15 +11,18 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / '.github/ci-diagnostics'))
 from installer_component import PRODUCER, committed, git, receipts, require
 
-OUTPUT_FIX = ('set_target_properties(gesher-filesystem-host PROPERTIES\n'
-              '  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")\n')
+BUILD_TARGETS = ('gesher-filesystem-host', 'native_network_policy_test',
+                 'compiler_admission_test', 'private_data_migration_test')
+OUTPUT_FIXES = tuple(f'set_target_properties({target} PROPERTIES\n'
+                    '  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")\n'
+                    for target in BUILD_TARGETS)
 FIXTURE_DECLARATION = b"""#ifdef GESHER_BINDER_PEER_FIXTURE
 // Isolated native fixture observation; ordinary builds expose no test API.
 size_t LocalPairEndpointCountForFixture();
 #endif
 """
 TARGET_FILE = 'compat/usb_storage/CMakeLists.txt'
-HELPER_SOURCE = 'c90761c7b1f8e89711abb0fa40e243451a6a454e'
+HELPER_SOURCE = '92d5b4b6db91aa445d6c16e34d7c8081dd05d7f3'
 LLVM_ARCHIVE_SHA256 = '5f9c6ed95b2d4bdb2869a488c5fd5857fbdabcf288a0aa3eb1da43f6a08d8ab4'
 
 
@@ -40,8 +43,11 @@ def source_proof(context):
             and not git(source, 'status', '--porcelain', '--untracked-files=no'), 'Wrong or modified helper source')
     before = committed(old, PRODUCER['checkout'], TARGET_FILE)
     after = committed(source, HELPER_SOURCE, TARGET_FILE)
-    require(after.replace(OUTPUT_FIX.encode(), b'', 1) == before and OUTPUT_FIX.encode() in after,
-            'Target changed beyond the actual output-directory fix')
+    recipe = after
+    for fix in OUTPUT_FIXES:
+        require(recipe.count(fix.encode()) == 1, 'Expected exact output-directory correction')
+        recipe = recipe.replace(fix.encode(), b'', 1)
+    require(recipe == before, 'Targets changed beyond the four actual output-directory fixes')
     for relative in ('CMakeLists.txt', 'cmake/toolchain-llvm-mingw.cmake'):
         require(committed(old, PRODUCER['checkout'], relative) == committed(source, HELPER_SOURCE, relative),
                 'Production root compiler defaults changed')
@@ -51,9 +57,16 @@ def source_proof(context):
         pattern = rf'{command}\((.*?)\)'
         require(re.search(pattern, root_cmake, re.S).group(1) == re.search(pattern, wrapper, re.S).group(1),
                 'Standalone defaults differ from production root')
-    source_args = re.search(r'add_executable\(gesher-filesystem-host(.*?)\)', after.decode(), re.S).group(1).split()
-    require(len(source_args) == 6, 'Expected the actual six-source helper target')
-    pending = [(source / 'compat/usb_storage' / entry).resolve() for entry in source_args]
+    pending = []
+    source_counts = {}
+    for target in BUILD_TARGETS:
+        source_args = re.search(r'add_executable\(' + re.escape(target) + r'\s+(.*?)\)', after.decode(), re.S).group(1).split()
+        source_args = [entry for entry in source_args if entry != 'EXCLUDE_FROM_ALL']
+        source_counts[target] = len(source_args)
+        for entry in source_args:
+            entry = entry.replace('${CMAKE_CURRENT_LIST_DIR}', str(source / 'compat/usb_storage'))
+            pending.append((source / 'compat/usb_storage' / entry).resolve())
+    require(source_counts == dict(zip(BUILD_TARGETS, (6, 3, 2, 1))), 'Unexpected production target source list')
     closure = {}
     while pending:
         path = pending.pop()
@@ -111,21 +124,25 @@ def main():
                     '-DGESHER_SOURCE=' + str(ROOT / 'helper-source'),
                     '-DLLVM_MINGW=' + str(compiler_root), '-DCMAKE_BUILD_TYPE=RelWithDebInfo',
                     '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'], check=True)
-    subprocess.run(['cmake', '--build', str(build), '--target', 'gesher-filesystem-host', '--verbose'], check=True)
-    executable = build / 'gesher-filesystem-host.exe'
-    require(executable.is_file(), 'Real CMake output fix did not produce the root executable')
+    subprocess.run(['cmake', '--build', str(build), '--target', *BUILD_TARGETS, '--verbose'], check=True)
     output = ROOT / 'helper-supplier'
     output.mkdir()
-    (output / executable.name).write_bytes(executable.read_bytes())
+    executables = {}
+    for target in BUILD_TARGETS:
+        executable = build / (target + '.exe')
+        require(executable.is_file(), 'Real CMake output fix did not produce root executable: ' + target)
+        (output / executable.name).write_bytes(executable.read_bytes())
+        executables[executable.name] = dict(sha256=digest(executable), size=executable.stat().st_size)
     commands = json.loads((build / 'compile_commands.json').read_text())
-    commands = [entry for entry in commands if 'gesher-filesystem-host.dir' in entry['command']]
-    require(len(commands) == 6, 'Expected the six actual production source compilations')
+    commands = [entry for entry in commands if any(target + '.dir' in entry['command'] for target in BUILD_TARGETS)]
+    require(len(commands) == 12, 'Expected twelve actual production source compilations')
     require(all('GESHER_BINDER_PEER_FIXTURE' not in entry['command'] for entry in commands),
-            'Isolated fixture macro must remain absent in actual helper compilation')
-    evidence = dict(scope='real standalone filesystem helper; compiler component only', context=context,
+            'Isolated fixture macro must remain absent in actual compilation')
+    executable = build / 'gesher-filesystem-host.exe'
+    evidence = dict(scope='real standalone filesystem helper and security tests; component only', context=context,
                     source_proof=proof, compiler_archive={key: asset[key] for key in ('id', 'name', 'digest', 'size', 'browser_download_url')},
                     compiler_version=subprocess.check_output([str(compiler_root / 'bin/x86_64-w64-mingw32-clang++'), '--version'], text=True),
-                    compile_commands=commands, executable_sha256=digest(executable), executable_size=executable.stat().st_size)
+                    compile_commands=commands, executables=executables, executable_sha256=digest(executable), executable_size=executable.stat().st_size)
     (output / 'filesystem-helper-provenance.json').write_text(json.dumps(evidence, indent=2) + '\n')
     receipts.check_run(context)
     receipts.check_checkout(context)

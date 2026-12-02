@@ -60,14 +60,20 @@ def receive_helper(consumer):
     receipts.check_run(consumer)
     require(receipts.supplier_identity((job, item)) == receipts.supplier_identity((current_job, current_item)),
             'Real helper supplier identity changed during download')
-    require(sorted(path.name for path in destination.iterdir()) ==
-            ['filesystem-helper-provenance.json', 'gesher-filesystem-host.exe'], 'Unexpected helper archive members')
+    expected = ['filesystem-helper-provenance.json', 'gesher-filesystem-host.exe',
+                'native_network_policy_test.exe', 'compiler_admission_test.exe', 'private_data_migration_test.exe']
+    require(sorted(path.name for path in destination.iterdir()) == sorted(expected), 'Unexpected component archive members')
     from filesystem_helper import source_proof, digest
     provenance = json.loads((destination / 'filesystem-helper-provenance.json').read_text())
     executable = destination / 'gesher-filesystem-host.exe'
     require(provenance['context'] == consumer and provenance['source_proof'] == source_proof(consumer)
             and provenance['executable_sha256'] == digest(executable)
             and provenance['executable_size'] == executable.stat().st_size, 'Helper source/byte proof mismatch')
+    require(set(provenance['executables']) == set(expected) - {'filesystem-helper-provenance.json'},
+            'Unexpected executable provenance members')
+    for name, metadata in provenance['executables'].items():
+        file = destination / name
+        require(metadata == dict(sha256=digest(file), size=file.stat().st_size), 'Component executable bytes mismatch')
     receipts.receipt(consumer, item, job)
     return dict(supplier=receipts.supplier_identity((job, item)), provenance=provenance)
 
