@@ -8,7 +8,38 @@ permissions:
   actions: read
 
 jobs:
+  filesystem-helper:
+    if: github.repository == 'palmoni5/gesher' && startsWith(github.ref, 'refs/heads/codex/ci-pr644-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: palmoni5/gesher
+          ref: 2e1b0d8644aee01c5222ded5be8637f6c099b5c3
+          path: producer-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: palmoni5/gesher
+          ref: c90761c7b1f8e89711abb0fa40e243451a6a454e
+          path: helper-source
+          persist-credentials: false
+      - name: Build the real six-source helper with verified compiler archive
+        run: python3 .github/ci-diagnostics/filesystem_helper.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pr644-filesystem-helper-component
+          path: helper-supplier/
+          if-no-files-found: error
+
   installer-component:
+    needs: filesystem-helper
     if: github.repository == 'palmoni5/gesher' && startsWith(github.ref, 'refs/heads/codex/ci-pr644-')
     runs-on: windows-2022
     timeout-minutes: 25
@@ -27,9 +58,18 @@ jobs:
           path: producer-source
           persist-credentials: false
 
+      - uses: actions/checkout@v4
+        with:
+          repository: palmoni5/gesher
+          ref: c90761c7b1f8e89711abb0fa40e243451a6a454e
+          path: helper-source
+          persist-credentials: false
+
       - name: Verify retained successful producers and every downloaded archive
         shell: pwsh
         run: |
+          python tools/ci/wait_for_job.py --job filesystem-helper --timeout 180 --interval 5
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python .github/ci-diagnostics/installer_component.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -40,6 +80,12 @@ jobs:
             python tools/surface/assemble-artifacts.py --source "component-suppliers/artifacts/$owner" --destination dist --ledger ci-owners.json --owner $owner
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+
+      - name: Verify the complete mandatory inventory and add only the real missing helper
+        shell: pwsh
+        run: |
+          python .github/ci-diagnostics/runtime_inventory.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Compile both real installers and portable ZIP (component scope only)
         shell: pwsh
@@ -65,6 +111,7 @@ jobs:
           Producer: run46927162342 attempt1, source2e1b0d8644aee01c5222ded5be8637f6c099b5c3.
           Packager source: $env:GITHUB_SHA; real component execution: $env:GITHUB_RUN_ID/$env:GITHUB_RUN_ATTEMPT.
           Both ISCC invocations and the portable ZIP used actual verified older production suppliers.
+          The originally absent filesystem helper was separately built from production c90761c7b1f8e89711abb0fa40e243451a6a454e, with the same production source and only an explicitly excluded fixture declaration in one header.
           This result does not qualify installation, protected startup, or the current runtime source. Full CI owns those gates.
           "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 
@@ -77,6 +124,7 @@ jobs:
           path: |
             component-context.json
             component-output-digests.json
+            runtime-inventory.json
             ci-owners.json
             installer/*.exe
             installer/*-portable.zip

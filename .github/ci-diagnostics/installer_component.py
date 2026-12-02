@@ -46,6 +46,32 @@ def committed(root, sha, relative):
     return blob
 
 
+def receive_helper(consumer):
+    # This supplier is a real build in this actual component execution. It is
+    # deliberately not relabelled as a member of the older production batch.
+    name = 'pr644-filesystem-helper-component'
+    job = receipts.select_producer(consumer, receipts.read_jobs(consumer), 'filesystem-helper')
+    endpoint = f"repos/{consumer['repo']}/actions/runs/{consumer['run_id']}/artifacts"
+    item = receipts.select_supplier(consumer, receipts.read_artifacts(endpoint, name=name), name, job)
+    destination = receipts.new_destination(ROOT / 'component-helper')
+    receipts.download(item, destination)
+    current_job = receipts.select_producer(consumer, receipts.read_jobs(consumer), 'filesystem-helper')
+    current_item = receipts.select_supplier(consumer, receipts.read_artifacts(endpoint, name=name), name, current_job)
+    receipts.check_run(consumer)
+    require(receipts.supplier_identity((job, item)) == receipts.supplier_identity((current_job, current_item)),
+            'Real helper supplier identity changed during download')
+    require(sorted(path.name for path in destination.iterdir()) ==
+            ['filesystem-helper-provenance.json', 'gesher-filesystem-host.exe'], 'Unexpected helper archive members')
+    from filesystem_helper import source_proof, digest
+    provenance = json.loads((destination / 'filesystem-helper-provenance.json').read_text())
+    executable = destination / 'gesher-filesystem-host.exe'
+    require(provenance['context'] == consumer and provenance['source_proof'] == source_proof(consumer)
+            and provenance['executable_sha256'] == digest(executable)
+            and provenance['executable_size'] == executable.stat().st_size, 'Helper source/byte proof mismatch')
+    receipts.receipt(consumer, item, job)
+    return dict(supplier=receipts.supplier_identity((job, item)), provenance=provenance)
+
+
 def main():
     require(os.environ.get('GITHUB_ACTIONS') == 'true'
             and os.environ.get('GITHUB_REPOSITORY') == PRODUCER['repo']
@@ -99,7 +125,8 @@ def main():
     evidence = dict(scope='installer compiler component only; no installed/runtime qualification',
                     consumer=consumer, producer=PRODUCER, unchanged_policy_sha256=policy,
                     producer_manifest_sha256=hashlib.sha256(raw_manifest).hexdigest(),
-                    suppliers={name: receipts.supplier_identity(item) for name, item in current.items()})
+                    suppliers={name: receipts.supplier_identity(item) for name, item in current.items()},
+                    separately_built_helper=receive_helper(consumer))
     (ROOT / 'component-context.json').write_text(json.dumps(evidence, indent=2) + '\n', encoding='utf-8')
     for spec in specs:
         job, artifact = current[spec['name']]
