@@ -22,12 +22,12 @@ size_t LocalPairEndpointCountForFixture();
 #endif
 """
 TARGET_FILE = 'compat/usb_storage/CMakeLists.txt'
-HELPER_SOURCE = '8ffb225ee327a2765b2f386997962d3f10ffe070'
+HELPER_SOURCE = 'f3fcaab1ab391f3c0de4d05ed954fc0aa21dd1b9'
 LLVM_ARCHIVE_SHA256 = '5f9c6ed95b2d4bdb2869a488c5fd5857fbdabcf288a0aa3eb1da43f6a08d8ab4'
-# Exact reviewed WFP enumeration/type repairs and their actual kernel controls.
+# Exact reviewed WFP enumeration/type and user/package-intersection repairs, with kernel controls.
 INTENTIONAL_DELTAS = {
-    'compat/usb_storage/native_network_policy.cc': dict(before='de210049250381f5d5df289330db73f9bc3d29f616da130f1a377de9296af2ab', after='dafb5ab9a7c9f6b401e085c315da26775a8abb756dbfe836b0b76de04c177df8'),
-    'tests/native/native_network_policy_test.cc': dict(before='1ee1d1752b0b33500819aca76096af7908e7d9344761b1b233a797348cc175a0', after='bd1ea875a9a340a923918fee8339d8dd779dab92c4260cb3fb6800d68ba37e60'),
+    'compat/usb_storage/native_network_policy.cc': dict(before='de210049250381f5d5df289330db73f9bc3d29f616da130f1a377de9296af2ab', after='6560928f18f89b7c9b1475c1cdd5941a08a7aab012d0949ae82addf90a0d7a97'),
+    'tests/native/native_network_policy_test.cc': dict(before='1ee1d1752b0b33500819aca76096af7908e7d9344761b1b233a797348cc175a0', after='da9ede2fb553988741b4ac9dce16aaaf2ac258f868cfc5de19ba36df3e9a6fd0'),
 }
 
 
@@ -53,7 +53,12 @@ def source_proof(context):
     for fix in OUTPUT_FIXES:
         require(recipe.count(fix.encode()) == 1, 'Expected exact output-directory correction')
         recipe = recipe.replace(fix.encode(), b'', 1)
-    require(recipe == before, 'Targets changed beyond the four actual output-directory fixes')
+    native_link = b'target_link_libraries(native_network_policy_test PRIVATE fwpuclnt iphlpapi ws2_32 advapi32 userenv bcrypt ole32 shell32 uuid netapi32)'
+    original_link = native_link.replace(b' uuid netapi32)', b' uuid)')
+    require(recipe.count(native_link) == 1 and before.count(original_link) == 1,
+            'Expected exact test-only NetUser account fixture link addition')
+    recipe = recipe.replace(native_link, original_link, 1)
+    require(recipe == before, 'Targets changed beyond four output directories and test-only netapi32')
     for relative in ('CMakeLists.txt', 'cmake/toolchain-llvm-mingw.cmake'):
         require(committed(old, PRODUCER['checkout'], relative) == committed(source, HELPER_SOURCE, relative),
                 'Production root compiler defaults changed')
@@ -103,6 +108,7 @@ def source_proof(context):
     require(set(INTENTIONAL_DELTAS).issubset(closure), 'Intentional fix omitted from source proof')
     return dict(intentional_changes=INTENTIONAL_DELTAS, retained_source=PRODUCER['checkout'], helper_source=HELPER_SOURCE, source_header_sha256=closure,
                 target_before_sha256=hashlib.sha256(before).hexdigest(), target_after_sha256=hashlib.sha256(after).hexdigest(),
+                test_link_delta='native_network_policy_test: netapi32 for actual disposable-user kernel controls',
                 wrapper_sha256=digest(ROOT / '.github/ci-diagnostics/filesystem-helper/CMakeLists.txt'))
 
 
