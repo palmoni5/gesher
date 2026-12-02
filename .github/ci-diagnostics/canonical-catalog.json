@@ -1,0 +1,12 @@
+{
+  "repository": "gesher-runtime/gesher",
+  "repository_id": 1426153186,
+  "private": false,
+  "captured_by": "palmoni5",
+  "method": "authenticated maintainer gh api GET",
+  "endpoint": "https://api.github.com/repos/gesher-runtime/gesher/releases",
+  "captured_at": "2026-12-02T17:45:12.313420+00:00",
+  "pages": [
+    []
+  ]
+}

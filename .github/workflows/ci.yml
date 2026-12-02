@@ -1959,7 +1959,7 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           $hebrew = Join-Path (Split-Path $iscc) 'Languages\Hebrew.isl'
           if (-not (Test-Path $iscc) -or -not (Test-Path $hebrew)) { choco upgrade innosetup --no-progress -y | Out-Null }
-          $version = python tools/ci/release_version.py
+          $version = python .github/ci-diagnostics/catalog_version.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "Installer version: $version" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
           & $iscc /Qp "/DBuildDir=$PWD\dist" "/DAppVersion=$version" "/DFilesystemToolsDir=$PWD\fs-tools-input\filesystem-tools" "/O$PWD\usb-authority-installer" tools\package\gesher-usb-broker.iss
