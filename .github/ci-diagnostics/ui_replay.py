@@ -24,7 +24,7 @@ PRODUCER = dict(repo='palmoni5/gesher', repo_id='1478198422', head_repo='1478198
                 run_id='46959597281', attempt='1', workflow='ci',
                 head='8ff0fe0031f711d3e7c927b055664da54bcf2bc3',
                 checkout='8ff0fe0031f711d3e7c927b055664da54bcf2bc3')
-SOURCE = '6994cf90c1ca4a5aefae1ea98b3db8da4bcd161d'
+SOURCE = '6e37ad088c26c7d0f6007eb95fa91ba73537e59c'
 MANIFEST = 'tools/ci/test_shard_artifacts.json'
 POLICY = (MANIFEST, 'tools/ci/artifact_receipt.py', 'tools/ci/artifact_candidates.py',
           'tools/ci/github_read.py', 'tools/ci/github_jobs.py', 'tools/ci/receipt_identity.py',

@@ -24,9 +24,11 @@ byte too. This is older-VM component evidence, not a current full-role receipt.
 
 Git comparisons require byte-equivalent receipt/assembly policy. The selected
 UI, build and windowing-check paths may differ only in the three diagnostic
-files pinned to production **6994cf90c1ca4a5aefae1ea98b3db8da4bcd161d**:
+files pinned to production **6e37ad088c26c7d0f6007eb95fa91ba73537e59c**:
 the authentication coordinator's stage/counter reporting, its diagnostic
-redaction test, and the popup fixture's geometry reporting. The script records
+redaction test, and the popup fixture's geometry reporting after real entrance
+transforms settle across two draw traversals. Animation, the native click and
+the selection assertion are retained. The script records
 the exact comparison paths and old/new Git blob hashes. Unrelated branches or
 additional UI changes fail the comparison.
 
