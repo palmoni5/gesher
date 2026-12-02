@@ -2,6 +2,11 @@ name: pr644-installer-component
 
 on:
   workflow_dispatch:
+    inputs:
+      security_only:
+        description: Run the real helper supplier and both Windows security fixtures without installer assembly
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,7 +45,7 @@ jobs:
 
   installer-component:
     needs: filesystem-helper
-    if: github.repository == 'palmoni5/gesher' && startsWith(github.ref, 'refs/heads/codex/ci-pr644-')
+    if: github.repository == 'palmoni5/gesher' && startsWith(github.ref, 'refs/heads/codex/ci-pr644-') && !inputs.security_only
     runs-on: windows-2022
     timeout-minutes: 25
     env:
@@ -148,3 +153,66 @@ jobs:
             installer/*-portable.zip
             installer/*-portable.zip.sha256
             usb-authority-installer/*.exe
+
+  security-native:
+    name: security-native / ${{ matrix.os }}
+    needs: filesystem-helper
+    if: github.repository == 'palmoni5/gesher' && startsWith(github.ref, 'refs/heads/codex/ci-pr644-')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: palmoni5/gesher
+          ref: 2e1b0d8644aee01c5222ded5be8637f6c099b5c3
+          path: producer-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: palmoni5/gesher
+          ref: f3fcaab1ab391f3c0de4d05ed954fc0aa21dd1b9
+          path: helper-source
+          persist-credentials: false
+      - name: Verify the actual current-run helper supplier and exact source proof
+        shell: pwsh
+        run: |
+          python tools/ci/wait_for_job.py --job filesystem-helper --timeout 180 --interval 5
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python .github/ci-diagnostics/security_component.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run all three real security fixtures outside the packaged runtime
+        shell: pwsh
+        run: |
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+          if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            throw 'Actual WFP fixture requires the elevated Windows runner token'
+          }
+          "Actual security fixture identity: $($identity.Name), elevated Administrator token"
+          $failures = [Collections.Generic.List[string]]::new()
+          foreach ($test in 'native_network_policy_test', 'compiler_admission_test', 'private_data_migration_test') {
+            try {
+              & ".\component-helper\$test.exe"
+              if ($LASTEXITCODE -ne 0) { $failures.Add("$test exit $LASTEXITCODE") }
+            } catch { $failures.Add("${test}: $_") }
+          }
+          if ($failures.Count -ne 0) { throw ('Actual security fixtures failed: ' + ($failures -join '; ')) }
+
+      - name: Upload actual Windows security supplier evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr644-security-${{ matrix.os }}-current-helper-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            security-component-context.json
+            component-helper/filesystem-helper-provenance.json
