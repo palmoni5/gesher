@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: palmoni5/gesher
-          ref: dd540e022370ba9b6bd07584ef870030043d841e
+          ref: 937d5f841252cc0fa7f647978ea8ce1518692215
           path: helper-source
           persist-credentials: false
       - name: Build the real helper and three security fixtures with verified compiler archive
@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: palmoni5/gesher
-          ref: dd540e022370ba9b6bd07584ef870030043d841e
+          ref: 937d5f841252cc0fa7f647978ea8ce1518692215
           path: helper-source
           persist-credentials: false
 
@@ -129,7 +129,7 @@ jobs:
           Producer: run46927162342 attempt1, source2e1b0d8644aee01c5222ded5be8637f6c099b5c3.
           Packager source: $env:GITHUB_SHA; real component execution: $env:GITHUB_RUN_ID/$env:GITHUB_RUN_ATTEMPT.
           Both ISCC invocations and the portable ZIP used actual verified older production suppliers.
-          The originally absent filesystem helper was separately built from production dd540e022370ba9b6bd07584ef870030043d841e, with exact recorded source hashes, the reviewed WFP enumeration and typed-package repairs and their kernel controls, and one explicitly excluded fixture declaration in a header.
+          The originally absent filesystem helper was separately built from production 937d5f841252cc0fa7f647978ea8ce1518692215, with exact recorded source hashes, the reviewed WFP enumeration and typed-package repairs and their kernel controls, and one explicitly excluded fixture declaration in a header.
           This result does not qualify installation, protected startup, or the current runtime source. Full CI owns those gates.
           "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 
