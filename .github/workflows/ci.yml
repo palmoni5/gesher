@@ -1,4 +1,4 @@
-name: ci
+name: webview
 
 on:
   workflow_dispatch:
