@@ -22,8 +22,14 @@ size_t LocalPairEndpointCountForFixture();
 #endif
 """
 TARGET_FILE = 'compat/usb_storage/CMakeLists.txt'
-HELPER_SOURCE = '92d5b4b6db91aa445d6c16e34d7c8081dd05d7f3'
+HELPER_SOURCE = 'c4010405449f4ad658bc48a6f665e895c7ac9274'
 LLVM_ARCHIVE_SHA256 = '5f9c6ed95b2d4bdb2869a488c5fd5857fbdabcf288a0aa3eb1da43f6a08d8ab4'
+# Exact reviewed production WFP enumeration repair and its actual kernel controls.
+INTENTIONAL_DELTAS = {
+    'compat/usb_storage/native_network_policy.cc': dict(before='de210049250381f5d5df289330db73f9bc3d29f616da130f1a377de9296af2ab', after='007a3445b49b93c14188b2bb4eb6d6c131ea75aaa7b1ce3ef890b3adabc55809'),
+    'tests/native/native_network_policy_test.cc': dict(before='1ee1d1752b0b33500819aca76096af7908e7d9344761b1b233a797348cc175a0', after='95dbc7c323694db2cf277c11ddf3989fbb18d9f62060549fbe79860493758d69'),
+}
+
 
 
 def digest(path):
@@ -75,19 +81,27 @@ def source_proof(context):
             continue
         raw = committed(source, HELPER_SOURCE, relative)
         prior = committed(old, PRODUCER['checkout'], relative)
-        require(raw == prior or (relative == 'compat/binder/loopback_relay.h'
-                and raw.count(FIXTURE_DECLARATION) == 1 and raw.replace(FIXTURE_DECLARATION, b'') == prior),
-                f'Actual helper source/header differs beyond the excluded fixture declaration: {relative}')
+        intentional = INTENTIONAL_DELTAS.get(relative)
+        if intentional:
+            require(hashlib.sha256(prior).hexdigest() == intentional['before']
+                    and hashlib.sha256(raw).hexdigest() == intentional['after'],
+                    'Intentional production fix differs from its exact reviewed before/after source')
+        else:
+            require(raw == prior or (relative == 'compat/binder/loopback_relay.h'
+                    and raw.count(FIXTURE_DECLARATION) == 1 and raw.replace(FIXTURE_DECLARATION, b'') == prior),
+                    f'Actual source/header differs beyond the excluded fixture declaration: {relative}')
         require(not re.search(rb'^\s*#\s*define\s+GESHER_BINDER_PEER_FIXTURE', raw, re.M),
                 'Fixture macro unexpectedly enabled in helper source')
         closure[relative] = dict(producer_sha256=hashlib.sha256(prior).hexdigest(),
                                 helper_sha256=hashlib.sha256(raw).hexdigest(),
-                                excluded_fixture_declaration=(raw != prior))
+                                excluded_fixture_declaration=(raw != prior and not intentional),
+                                intentional_production_change=bool(intentional))
         for local, public in re.findall(r'^\s*#\s*include\s*(?:"([^"]+)"|<(gesher/[^>]+)>)', raw.decode(), re.M):
             include = (path.parent / local if local else source / 'compat/posix/include' / public).resolve()
             require(include.is_relative_to(source) and include.is_file(), 'Unresolved project header')
             pending.append(include)
-    return dict(retained_source=PRODUCER['checkout'], helper_source=HELPER_SOURCE, source_header_sha256=closure,
+    require(set(INTENTIONAL_DELTAS).issubset(closure), 'Intentional fix omitted from source proof')
+    return dict(intentional_changes=INTENTIONAL_DELTAS, retained_source=PRODUCER['checkout'], helper_source=HELPER_SOURCE, source_header_sha256=closure,
                 target_before_sha256=hashlib.sha256(before).hexdigest(), target_after_sha256=hashlib.sha256(after).hexdigest(),
                 wrapper_sha256=digest(ROOT / '.github/ci-diagnostics/filesystem-helper/CMakeLists.txt'))
 
