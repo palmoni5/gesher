@@ -1875,6 +1875,7 @@ jobs:
             app/java/com/gesher/app
             app/java/com/gesher/server
             tests/app-crash
+            .github/ci-diagnostics
             tools
             tools/package
             tools/ci
