@@ -261,34 +261,86 @@ def annotation_sources():
     require(len(known) > 1000, 'Compiler source metadata missing')
     source = ROOT / 'third_party/aosp/frameworks/base'
     destination = ROOT / 'ui-aosp/frameworks/base'
+    metadata = copy_source_inputs(source, destination, known)
+    write(ROOT / 'ui-annotation-sources.json', metadata)
+
+
+def copy_source_inputs(source, destination, known):
+    """Copy real Java/location inputs, never follow an unpinned source link."""
+    source, destination = Path(source), Path(destination)
     require(not destination.exists(), 'Annotation source destination already exists')
-    selected, ordinary = {}, {}
+    selected, ordinary, links = {}, {}, {}
+    excluded_regular = 0
+    location_roots = ('location/java', 'location/lib/java')
+
+    def link_record(file, relative):
+        lexical = os.readlink(file)
+        links[relative] = dict(target=lexical, target_sha256=hashlib.sha256(os.fsencode(lexical)).hexdigest())
+        return links[relative]
+
     for directory, dirs, files in os.walk(source):
         dirs[:] = [name for name in dirs if name != '.git']
+        for name in list(dirs):
+            file = Path(directory) / name
+            if not file.is_symlink():
+                continue
+            relative = file.relative_to(source).as_posix()
+            record = link_record(file, relative)
+            # Files.walk/find do not recurse through child directory links.
+            # A linked location input root, however, would be read explicitly.
+            require(not any(root == relative or root.startswith(relative + '/') for root in location_roots),
+                    f'Required linked app-build directory needs a pinned dependency: {relative}')
+            record['disposition'] = 'excluded directory link; no source traversal'
+            dirs.remove(name)
         for name in files:
             file = Path(directory) / name
-            # Preserve all ordinary sources/resources used by app/build.sh,
-            # including location/provider fallbacks. Only annotation coverage
-            # is narrowed to compiler-matched SourceFile identities.
+            relative = file.relative_to(source)
+            relative_text = relative.as_posix()
+            needed = file.suffix == '.java' or (file.suffix == '.aidl' and relative_text.startswith('location/java/'))
+            if file.is_symlink():
+                record = link_record(file, relative_text)
+                require(not any(root == relative_text or root.startswith(relative_text + '/') for root in location_roots),
+                        f'Required linked app-build directory needs a pinned dependency: {relative_text}')
+                if not needed:
+                    record['disposition'] = 'excluded; not a Java/location input read by app/build.sh'
+                    continue
+                # Only the same real, already pinned project may satisfy a
+                # required linked source. Never open an escaping/dangling target.
+                try:
+                    resolved = file.resolve(strict=True)
+                except (OSError, RuntimeError):
+                    raise RuntimeError(f'Required linked app-build source needs a pinned dependency: {relative_text}') from None
+                require(resolved.is_relative_to(source.resolve()) and resolved.is_file(),
+                        f'Required linked app-build source needs a pinned dependency: {relative_text}')
+                record['disposition'] = 'copied real bytes from the same pinned project'
+                file = resolved
+            elif not needed:
+                excluded_regular += 1
+                continue
+            # These are actual source bytes app/build.sh's Java annotation
+            # scan or location/provider fallback can consume. Native C headers
+            # and other unused project resources are not inputs to this build.
             raw = file.read_bytes()
-            annotation = file.suffix == '.java' and b'@ChangeId' in raw
+            annotation = relative.suffix == '.java' and b'@ChangeId' in raw
             if annotation:
                 package = re.search(rb'^\s*package\s+([\w.]+)\s*;', raw, re.MULTILINE)
                 if not package:
                     continue
-                key = package[1].decode('ascii').replace('.', '/') + '/' + file.name
+                key = package[1].decode('ascii').replace('.', '/') + '/' + relative.name
                 if key not in known:
+                    require(not any(relative_text.startswith(root + '/') for root in location_roots),
+                            f'Required location source has unmatched annotation coverage: {relative_text}')
                     continue
-            relative = file.relative_to(source)
             target = destination / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(file, target)
             (selected if annotation else ordinary)[relative.as_posix()] = hashlib.sha256(raw).hexdigest()
     require(selected, 'No real compiler-matched ChangeId annotation sources')
-    write(ROOT / 'ui-annotation-sources.json', dict(selection='actual sealed compiler SourceFile metadata; unchanged patched pinned source bytes',
-                                                  source_file_keys=len(known), files=selected,
-                                                  ordinary_files_preserved=len(ordinary),
-                                                  ordinary_manifest_sha256=hashlib.sha256(json.dumps(ordinary, sort_keys=True).encode()).hexdigest()))
+    return dict(selection='actual sealed compiler SourceFile metadata; unchanged patched pinned source bytes',
+                source_file_keys=len(known), files=selected,
+                ordinary_files_preserved=len(ordinary),
+                ordinary_manifest_sha256=hashlib.sha256(json.dumps(ordinary, sort_keys=True).encode()).hexdigest(),
+                excluded_non_source_regular_files=excluded_regular, source_links=links)
 
 
 def assemble():

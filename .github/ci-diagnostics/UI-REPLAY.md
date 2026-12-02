@@ -29,10 +29,16 @@ builds the complete app JAR against the sealed framework/core compiler inputs;
 the unchanged popup build script builds the diagnostic APK. Source-retention
 compatibility annotations come from the real patched AOSP release in
 `aosp.lock`, selected by the sealed compiler's actual `SourceFile` metadata.
-Every selected annotation source digest is recorded. All nonannotation
-sources/resources from the real patched project are preserved too, including
-the location/provider source fallbacks used by `app/build.sh`; their inventory
-has an aggregate digest. The sealed framework classes supply the real ext and
+Every selected annotation source digest is recorded. All nonannotation Java
+sources and the location AIDL inputs the unchanged script can read are preserved
+too, including the location/provider fallbacks; their inventory has an aggregate
+digest. Unused non-Java/non-location inputs, including external native C header
+links, are excluded and recorded. Every link's lexical target and SHA are
+recorded before resolving or reading anything. A required Java/location link
+may only use real bytes from the same pinned project; an external/dangling
+required source fails until its dependency is explicitly pinned and fetched.
+Directory links are not traversed. The Linux job runs a real symlink regression.
+The sealed framework classes supply the real ext and
 location classes through the unchanged build script. No annotation values are
 invented.
 

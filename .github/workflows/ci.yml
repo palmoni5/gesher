@@ -23,6 +23,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21.0.13'
+      - name: Actual Linux source-link inventory regression
+        run: python3 .github/ci-diagnostics/test_ui_replay_sources.py
       - name: Fetch exact older producer Git object
         run: git fetch --no-tags origin 8ff0fe0031f711d3e7c927b055664da54bcf2bc3
       - name: Verify explicit older supplier ledger and compiler inputs
