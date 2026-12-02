@@ -165,7 +165,7 @@ jobs:
         timeout-minutes: 3
         shell: cmd
         run: |
-          cl /nologo /std:c++20 /EHsc /W4 /WX /D_WIN32_WINNT=0x0A00 /DNOMINMAX tests\native\usb_protected_launch_test.cc tests\native\usb_scm_profile_control.cc tests\native\usb_lowbox_iat_trace.cc compat\usb_storage\protected_identity.cc compat\usb_storage\authority_launch.cc compat\framework\app_container.cc /Fe:usb_protected_launch_test.exe advapi32.lib userenv.lib wtsapi32.lib user32.lib ole32.lib shell32.lib uuid.lib > usb-protected-launch.log 2>&1
+          cl /nologo /std:c++20 /EHsc /W4 /WX /D_WIN32_WINNT=0x0A00 /DNOMINMAX tests\native\usb_protected_launch_test.cc tests\native\usb_scm_profile_control.cc tests\native\usb_lowbox_iat_trace.cc compat\binder\protected_file_transfer.cc compat\binder\protected_shared_memory.cc compat\binder\protected_peers.cc compat\usb_storage\protected_identity.cc compat\usb_storage\authority_launch.cc compat\framework\app_container.cc /Fe:usb_protected_launch_test.exe advapi32.lib userenv.lib wtsapi32.lib user32.lib ole32.lib shell32.lib uuid.lib > usb-protected-launch.log 2>&1
           set "GESHER_PROTECTED_LAUNCH_COMPILE_EXIT=%errorlevel%"
           >> usb-protected-launch.log echo Protected launch compiler exit: %GESHER_PROTECTED_LAUNCH_COMPILE_EXIT%
           if not "%GESHER_PROTECTED_LAUNCH_COMPILE_EXIT%"=="0" (
@@ -243,7 +243,7 @@ jobs:
         timeout-minutes: 3
         shell: cmd
         run: |
-          cl /nologo /std:c++20 /EHsc /W4 /WX /D_WIN32_WINNT=0x0A00 /DNOMINMAX tests\native\usb_protected_launch_test.cc tests\native\usb_scm_profile_control.cc tests\native\usb_lowbox_iat_trace.cc compat\usb_storage\protected_identity.cc compat\usb_storage\authority_launch.cc compat\framework\app_container.cc /Fe:usb_protected_launch_test.exe advapi32.lib userenv.lib wtsapi32.lib user32.lib ole32.lib shell32.lib uuid.lib > usb-protected-launch.log 2>&1
+          cl /nologo /std:c++20 /EHsc /W4 /WX /D_WIN32_WINNT=0x0A00 /DNOMINMAX tests\native\usb_protected_launch_test.cc tests\native\usb_scm_profile_control.cc tests\native\usb_lowbox_iat_trace.cc compat\binder\protected_file_transfer.cc compat\binder\protected_shared_memory.cc compat\binder\protected_peers.cc compat\usb_storage\protected_identity.cc compat\usb_storage\authority_launch.cc compat\framework\app_container.cc /Fe:usb_protected_launch_test.exe advapi32.lib userenv.lib wtsapi32.lib user32.lib ole32.lib shell32.lib uuid.lib > usb-protected-launch.log 2>&1
           set "GESHER_PROTECTED_LAUNCH_COMPILE_EXIT=%errorlevel%"
           >> usb-protected-launch.log echo Protected launch compiler exit: %GESHER_PROTECTED_LAUNCH_COMPILE_EXIT%
           if not "%GESHER_PROTECTED_LAUNCH_COMPILE_EXIT%"=="0" (
@@ -1455,7 +1455,7 @@ jobs:
             --output out/arm64_tls_lifecycle_test.exe
           # Immutable pre-change owner and matching reviewed measurement fixture.
           # The current fixture additionally checks later signal/fork lifecycle work.
-          git fetch --no-tags --depth=1 https://github.com/gesher-runtime/gesher.git d38b5549dc3963f8d491e9205f9b2743bb6d3745 c65f4b119f79c586aaec043f166efa3afb567e06
+          git fetch --no-tags --depth=1 origin d38b5549dc3963f8d491e9205f9b2743bb6d3745 c65f4b119f79c586aaec043f166efa3afb567e06
           python3 tools/test_arm64_tls_lifecycle.py --compile-only \
             --source-ref d38b5549dc3963f8d491e9205f9b2743bb6d3745 \
             --fixture-ref c65f4b119f79c586aaec043f166efa3afb567e06 \

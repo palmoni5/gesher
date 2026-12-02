@@ -7,10 +7,16 @@
 #include "../../compat/usb_storage/authority_launch.h"
 #include "../../compat/usb_storage/protected_storage_policy.h"
 #include "../../compat/framework/app_container.h"
+#include "../../compat/binder/protected_file_transfer.h"
+#include "../../compat/usb_storage/file_seal_authority.h"
+#include "../../compat/usb_storage/protected_owner_jobs.h"
+#include "../../compat/posix/include/gesher/ofd_shared.h"
+#include "../../compat/posix/include/gesher/file_description.h"
 #include "usb_lowbox_iat_trace.h"
 #include "usb_user32_cfg_trace.h"
 #include "usb_heap_control_wire.h"
 #include "usb_scm_profile_control.h"
+#include "usb_pipe_gate_pair_evidence.h"
 #include <aclapi.h>
 #include <securityappcontainer.h>
 #include <sddl.h>
@@ -217,11 +223,19 @@ struct GuestLoaderTrace {
   DWORD detach = ERROR_NOT_READY, stop = ERROR_NOT_READY, exit_code = ERROR_NOT_READY;
   DWORD registry_cleanup = ERROR_NOT_READY, image_cleanup = ERROR_NOT_READY;
   DWORD strings = 0, unreadable = 0, bytes = 0;
-  char tail[3072]{};
+  char tail[6144]{};
 };
 struct Evidence {
   DWORD magic = 0x47504c54;
   DWORD status = ERROR_SUCCESS;
+  DWORD native_broker_completed = 0, crosssession_file_attempted = 0, crosssession_file_completed = 0;
+  DWORD protected_lowbox_completed = 0, file_seal_identity_completed = 0;
+  DWORD wts_elevation = MAXDWORD, wts_integrity = MAXDWORD, wts_ui_access = MAXDWORD;
+  DWORD pipe_gate_status = ERROR_NOT_READY;
+  char pipe_gate_stage[96]{};
+  PipeGatePairEvidence pipe_gate_pair;
+  DWORD independent_lowbox_attempted = 0, independent_lowbox_status = ERROR_NOT_READY;
+  char independent_lowbox_stage[96]{};
   DWORD cleanup = ERROR_SUCCESS;
   DWORD profile_identity_created = 0, profile_unload_attempted = 0;
   DWORD profile_unload_status = ERROR_NOT_READY, profile_privilege_restore_status = ERROR_NOT_READY;
@@ -252,7 +266,8 @@ struct Evidence {
 // directory observations, and at most twelve ACEs per object. The controller
 // and trace printer validate counts/strings before using the received record.
 static_assert(std::is_trivially_copyable_v<Evidence> &&
-              std::is_standard_layout_v<Evidence> && sizeof(Evidence) <= 65536 + sizeof(GuestLoaderTrace));
+              std::is_standard_layout_v<Evidence> &&
+              sizeof(Evidence) <= 65536 + sizeof(GuestLoaderTrace) + sizeof(PipeGatePairEvidence) + 128);
 struct Configuration {
   std::wstring name, image, directory;
   DWORD session = 0;
@@ -3225,7 +3240,8 @@ void ReadGuestLoaderEvents(const storage::AuthorityLaunch& probe, ULONGLONG dead
 
 void ObserveGuestLoaderTrace(HANDLE token, const storage::AuthorityLaunchSpec& original,
                              const storage::AuthorityLaunch& first, PSID private_user, PSID capability,
-                             PSID desktop_user, GuestLoaderTrace* trace, bool gdi = false) {
+                             PSID desktop_user, GuestLoaderTrace* trace, bool gdi = false,
+                             const storage::ProtectedIdentity* native_identity = nullptr) {
   trace->attempted = 1;
   const ULONGLONG now = GetTickCount64();
   if (now >= config.worker_deadline) {
@@ -3277,8 +3293,12 @@ void ObserveGuestLoaderTrace(HANDLE token, const storage::AuthorityLaunchSpec& o
     spec.executable = image.c_str();
     spec.arguments = L"--wait-for-loader-debugger";
     spec.termination_error = nullptr;
-    spec.expected_package_objects = first.package_objects();
-    trace->launch = storage::AuthorityLaunch::Create(token, spec, &probe);
+    if (native_identity) {
+      trace->launch = storage::AuthorityLaunch::CreatePrivateBroker(*native_identity, spec, &probe);
+    } else {
+      spec.expected_package_objects = first.package_objects();
+      trace->launch = storage::AuthorityLaunch::Create(token, spec, &probe);
+    }
     if (trace->launch == ERROR_SUCCESS && probe) {
       trace->resume = probe->Resume();
       if (trace->resume == ERROR_SUCCESS) {
@@ -3325,17 +3345,21 @@ void AppendGdiTrace(const GuestLoaderTrace& gdi, GuestLoaderTrace* trace) {
 
 #include "usb_owned_desktop_control.h"
 #include "usb_private_broker_network.h"
+#include "usb_crosssession_file_rpc.h"
+#include "usb_file_seal_identity.h"
+#include "usb_pipe_gate_pair.h"
 
 Evidence RunSystem() {
   Evidence evidence;
+  Failure first_broker_failure{ERROR_SUCCESS, nullptr};
   bool installed = false;
   bool production_attempted = false;
   storage::ProtectedIdentityCleanup cleanup;
   std::unique_ptr<storage::ProtectedIdentity> identity;
   std::unique_ptr<storage::AuthorityLaunch> child;
   SessionObjectsSnapshot session_objects, app_container_objects;
-  container::Sid package, capability, collision_package;
-  std::wstring package_name, collision_package_name;
+  container::Sid package, capability, collision_package, pipe_gate_package;
+  std::wstring package_name, collision_package_name, pipe_gate_package_name;
   const char* stage = "system.begin";
   try {
     Check(static_cast<DWORD>(RegDisablePredefinedCacheEx()), "disable-predefined-registry-cache");
@@ -3412,7 +3436,18 @@ Evidence RunSystem() {
       }
     }
     DesktopHelper(desktop.get(), service_job.get(), identity->sid(), capability.value, desktop_snapshot);
-    PrivateBrokerNetwork(*identity);
+    try {
+      PrivateBrokerNetwork(*identity, capability.value, desktop_user, &evidence.guest_loader_trace);
+      evidence.native_broker_completed = 1;
+    } catch (const Failure& failure) {
+      if (!config.lowbox_iat_trace || failure.status != 0xc0000142 ||
+          std::strcmp(failure.stage, "private-broker-user32-initialization") != 0) throw;
+      // Explicit diagnostics only: retain this failed production contract and
+      // independently exercise the existing lowbox/owned-desktop observations.
+      // A later success can never replace this original failure.
+      first_broker_failure = failure;
+      evidence.independent_lowbox_attempted = 1;
+    }
     const std::wstring temporary = config.directory + L"\\private-data";
     PrivateDirectory(temporary, true);
     Check(container::Grant(temporary, identity->sid(), FILE_ALL_ACCESS, true), "private-data-user-acl");
@@ -3694,12 +3729,62 @@ Evidence RunSystem() {
       }
     }
     Check(code, "guest-private-environment-witness");
+    evidence.protected_lowbox_completed = 1;
+    FileSealIdentity(*identity, desktop.get());
+    evidence.file_seal_identity_completed = 1;
+    // Separate API-path observation: same private user and WTS session, two
+    // actual package profiles. A split name is evidence, never a gate fallback.
+    try {
+      pipe_gate_package_name = package_name + L".PipeGatePair";
+      Require(ImpersonateLoggedOnUser(identity->token()), "gate-pair-profile-context");
+      const DWORD gate_profile_status = container::EnsureProfile(pipe_gate_package_name, pipe_gate_package_name, &pipe_gate_package);
+      if (!RevertToSelf()) std::abort();
+      Check(gate_profile_status, "gate-pair-create-owned-profile-B");
+      auto sibling = spec;
+      sibling.capabilities.AppContainerSid = pipe_gate_package.value;
+      ObservePipeGatePair(identity->token(), spec, sibling, &evidence.pipe_gate_pair);
+      evidence.pipe_gate_status = ERROR_SUCCESS;
+    } catch (const Failure& failure) {
+      evidence.pipe_gate_status = failure.status;
+      std::snprintf(evidence.pipe_gate_stage, sizeof(evidence.pipe_gate_stage), "%s", failure.stage);
+    } catch (...) { evidence.pipe_gate_status = ERROR_NOT_ENOUGH_MEMORY; }
+    DWORD token_bytes = 0;
+    struct { TOKEN_MANDATORY_LABEL label; BYTE sid[SECURITY_MAX_SID_SIZE]; } integrity{};
+    Require(GetTokenInformation(desktop.get(), TokenElevation, &evidence.wts_elevation,
+        sizeof(evidence.wts_elevation), &token_bytes) &&
+        GetTokenInformation(desktop.get(), TokenUIAccess, &evidence.wts_ui_access,
+        sizeof(evidence.wts_ui_access), &token_bytes) &&
+        GetTokenInformation(desktop.get(), TokenIntegrityLevel, &integrity, sizeof(integrity), &token_bytes) &&
+        IsValidSid(integrity.label.Label.Sid) && *GetSidSubAuthorityCount(integrity.label.Label.Sid) != 0,
+        "crosssession-actual-WTS-token-diagnostics");
+    evidence.wts_integrity = *GetSidSubAuthority(integrity.label.Label.Sid,
+        *GetSidSubAuthorityCount(integrity.label.Label.Sid) - 1);
+    evidence.crosssession_file_attempted = 1;
+    CrossSessionFileRpc(*identity, desktop.get(), service_job.get());
+    evidence.crosssession_file_completed = 1;
+    if (first_broker_failure.status != ERROR_SUCCESS) {
+      if (!desktop_snapshot.empty())
+        ObserveDesktopAccess(desktop_snapshot, identity->token(), guest_token.get(), spec, &evidence);
+      ObservePrivateLoader(identity->token(), guest_token.get(), spec, evidence.private_loader);
+      // The lowbox has completed successfully. These existing disposable
+      // desktop controls separately diagnose the retained native-broker failure.
+      for (DWORD row = 0; row < std::size(owned_desktop_control::kVariants); ++row)
+        owned_desktop_control::Observe(identity->token(), guest_token.get(), spec,
+            identity->sid(), package.value, &evidence.guest_loader_trace, row);
+    }
     Check(child->Stop(0), "idempotent-exited-stop");
     Require(child->Resume() == ERROR_PROCESS_ABORTED, "deny-resume-after-stop", ERROR_INVALID_DATA);
   } catch (const Failure& failure) {
     evidence.status = failure.status;
     std::snprintf(evidence.stage, sizeof(evidence.stage), "%s", failure.stage);
   } catch (...) { evidence.status = ERROR_NOT_ENOUGH_MEMORY; }
+  if (first_broker_failure.status != ERROR_SUCCESS) {
+    evidence.independent_lowbox_status = evidence.status;
+    std::snprintf(evidence.independent_lowbox_stage, sizeof(evidence.independent_lowbox_stage),
+        "%s", evidence.stage);
+    evidence.status = first_broker_failure.status;
+    std::snprintf(evidence.stage, sizeof(evidence.stage), "%s", first_broker_failure.stage);
+  }
   const auto record_cleanup = [&evidence](DWORD error, const char* operation) {
     if (error != ERROR_SUCCESS && evidence.cleanup == ERROR_SUCCESS) {
       evidence.cleanup = error;
@@ -3712,6 +3797,13 @@ Evidence RunSystem() {
     child.reset();
   }
   record_cleanup(cleanup.profile_error.load(), "recorded-child-stop");
+  if (pipe_gate_package.value && identity && evidence.cleanup == ERROR_SUCCESS) {
+    if (ImpersonateLoggedOnUser(identity->token())) {
+      const DWORD deleted = container::DeleteContainerProfile(pipe_gate_package_name);
+      if (!RevertToSelf()) std::abort();
+      record_cleanup(deleted, "delete-owned-gate-pair-profile-B");
+    } else record_cleanup(GetLastError(), "impersonate-gate-pair-profile-cleanup");
+  }
   if (package.value && identity && evidence.cleanup == ERROR_SUCCESS) {
     if (ImpersonateLoggedOnUser(identity->token())) {
       const DWORD deleted = container::DeleteContainerProfile(package_name);
@@ -3799,6 +3891,15 @@ void WINAPI ServiceMain(DWORD, wchar_t**) {
   Report(SERVICE_STOPPED, evidence.status ? evidence.status : evidence.cleanup);
 }
 DWORD Guest(const wchar_t* profile) {
+  // The real application retains its selected interactive session and cannot
+  // gain the native broker's station privilege through its private user SID.
+  DWORD session = 0;
+  if (!ProcessIdToSessionId(GetCurrentProcessId(), &session) || !session) return ERROR_ACCESS_DENIED;
+  SetLastError(ERROR_SUCCESS);
+  HWINSTA denied_station = OpenWindowStationW(L"WinSta0", FALSE, WINSTA_EXITWINDOWS);
+  const DWORD station_error = GetLastError();
+  if (denied_station) { CloseWindowStation(denied_station); return ERROR_ACCESS_DENIED; }
+  if (station_error != ERROR_ACCESS_DENIED) return station_error ? station_error : ERROR_INVALID_DATA;
   wchar_t value[8193]{};
   for (const wchar_t* name : {L"USERPROFILE", L"LOCALAPPDATA", L"APPDATA"}) {
     const DWORD size = GetEnvironmentVariableW(name, value, static_cast<DWORD>(std::size(value)));
@@ -3942,6 +4043,25 @@ DWORD Controller(bool explicit_scm_control, bool explicit_lowbox_trace) {
         static_cast<unsigned long>(evidence.system_caller_token_access));
     std::printf("Protected launch: stage=%s win32=%lu cleanup_win32=%lu cleanup_stage=%s\n", evidence.stage,
         static_cast<unsigned long>(evidence.status), static_cast<unsigned long>(evidence.cleanup), evidence.cleanup_stage);
+    std::printf("Protected headless broker: actual-station-job-TCP-UDP=%lu crosssession-file-attempted=%lu completed=%lu\n",
+        evidence.native_broker_completed, evidence.crosssession_file_attempted, evidence.crosssession_file_completed);
+    std::printf("Protected WTS client token: elevated=%lu integrity-rid=%lu ui-access=%lu\n",
+        evidence.wts_elevation, evidence.wts_integrity, evidence.wts_ui_access);
+    std::printf("Protected guest contracts: actual-lowbox=%lu WTS-private-file-seals=%lu\n",
+        evidence.protected_lowbox_completed, evidence.file_seal_identity_completed);
+    const auto& gates = evidence.pipe_gate_pair;
+    std::printf("Protected pipe gate API diagnostic: setup=%lu stage=%.*s attempted=%lu completed=%lu "
+        "same-object=%lu relative-wait=%lu exact-held=%lu exact-released=%lu A=%lu B=%lu session=%lu\n",
+        evidence.pipe_gate_status, static_cast<int>(sizeof(evidence.pipe_gate_stage)), evidence.pipe_gate_stage,
+        gates.attempted, gates.completed, gates.same_object, gates.relative_wait,
+        gates.control_held_wait, gates.control_released_wait, gates.source_pid, gates.target_pid, gates.session);
+    if (gates.completed && std::wmemchr(gates.source_name, L'\0', std::size(gates.source_name)) &&
+        std::wmemchr(gates.target_name, L'\0', std::size(gates.target_name)))
+      std::printf("Protected pipe gate API diagnostic: A-name=%ls B-name=%ls\n", gates.source_name, gates.target_name);
+    if (evidence.independent_lowbox_attempted)
+      std::printf("Protected independent lowbox diagnostic: stage=%.*s win32=%lu original-broker-failure-preserved=1\n",
+          static_cast<int>(sizeof(evidence.independent_lowbox_stage)), evidence.independent_lowbox_stage,
+          static_cast<unsigned long>(evidence.independent_lowbox_status));
     for (size_t i = 0; i < std::size(kGuestLoaderProbes); ++i) {
       const auto& probe = evidence.guest_loader[i];
       if (probe.attempted)
@@ -4180,6 +4300,11 @@ DWORD Controller(bool explicit_scm_control, bool explicit_lowbox_trace) {
           const DWORD error = GetLastError();
           if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) record_cleanup(error, "delete-fixture-private-data");
         }
+        if (!RemoveDirectoryW((directory + L"\\broker-profile-tmp").c_str())) {
+          const DWORD error = GetLastError();
+          if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+            record_cleanup(error, "delete-fixture-broker-profile-temp");
+        }
         remove_file(directory + L"\\result.bin", "delete-fixture-evidence");
         remove_file(directory + L"\\" + kDesktopAccessFile, "delete-fixture-desktop-snapshot");
         for (const auto* name : kGuestLoaderProbes)
@@ -4213,6 +4338,21 @@ DWORD Controller(bool explicit_scm_control, bool explicit_lowbox_trace) {
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
+  if (argc == 4 && std::wstring_view(argv[1]) == L"--pipe-gate-pair") {
+    try { return static_cast<int>(PipeGatePairChild(argv[2], argv[3])); }
+    catch (const Failure& failure) { return static_cast<int>(failure.status); }
+    catch (...) { return ERROR_NOT_ENOUGH_MEMORY; }
+  }
+  if (argc == 4 && std::wstring_view(argv[1]) == L"--crosssession-file-broker") {
+    try { return static_cast<int>(CrossSessionFileBroker(argv[2], argv[3])); }
+    catch (const Failure& failure) { return static_cast<int>(failure.status); }
+    catch (...) { return ERROR_NOT_ENOUGH_MEMORY; }
+  }
+  if (argc == 2 && std::wstring_view(argv[1]) == L"--crosssession-file-client") {
+    try { return static_cast<int>(CrossSessionFileClient()); }
+    catch (const Failure& failure) { return static_cast<int>(failure.status); }
+    catch (...) { return ERROR_NOT_ENOUGH_MEMORY; }
+  }
   if (argc == 2 && std::wstring_view(argv[1]) == L"--private-broker-network-probe") {
     try { return static_cast<int>(PrivateBrokerNetworkProbe()); }
     catch (const Failure& failure) { return static_cast<int>(failure.status); }

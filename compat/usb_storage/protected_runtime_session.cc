@@ -21,6 +21,7 @@
 #include "authority_launch.h"
 #include "authority_peer.h"
 #include "binder_authority_control.h"
+#include "file_seal_authority.h"
 #include "binder_listener_factory.h"
 #include "block_session.h"
 #include "protected_signal.h"
@@ -484,6 +485,7 @@ class Session {
         if (status != ERROR_SUCCESS) users_stopped = status;
       }
       stop_job(system_job_.get());
+      stop_job(broker_job_.get());
       for (auto& [id, entry] : processes_) terminate(entry->launch.get());
     }
     terminate(manager_.get());
@@ -596,6 +598,7 @@ class Session {
   Handle staged_apk_;
   Handle desktop_token_;
   Handle system_job_;
+  Handle broker_job_;
   std::map<std::pair<std::wstring, std::wstring>, Handle> installation_jobs_;
   std::map<std::pair<std::wstring, std::wstring>, uint64_t> stopped_through_;
   std::set<std::pair<std::wstring, std::wstring>> revoked_installations_;
@@ -2533,6 +2536,10 @@ DWORD Session::Run(const std::wstring& executable, std::unique_ptr<HostDisk> sel
   runtime_ = directory_ + L"\\runtime";
   const DWORD job_status = CreateOwnedJob(&system_job_);
   if (job_status != ERROR_SUCCESS) return job_status;
+  // A Windows job cannot span sessions. Native Binder runs headless in session
+  // zero; system_server and desktop-user helpers retain their selected session.
+  const DWORD broker_job_status = CreateOwnedJob(&broker_job_);
+  if (broker_job_status != ERROR_SUCCESS) return broker_job_status;
   HANDLE desktop_raw = nullptr;
   startup_stage_ = "runtime.wts-desktop-token";
   if (!WTSQueryUserToken(options_.desktop_session, &desktop_raw)) return GetLastError();
@@ -2595,7 +2602,7 @@ DWORD Session::Run(const std::wstring& executable, std::unique_ptr<HostDisk> sel
   const std::wstring broker_image = runtime_ + L"\\binderd.exe";
   const std::wstring broker_arguments = L"--gesher-protected-binder " + registration + L" " + listeners + L" " + binder_data_ + L" --desktop-media-authority " + media_locator;
   const AuthorityLaunchSpec broker_spec{broker_image.c_str(), runtime_.c_str(), broker_arguments,
-      broker_environment, {}, identity_->sid(), identity_->session(), &cleanup_.profile_error, system_job_.get()};
+      broker_environment, {}, identity_->sid(), identity_->session(), &cleanup_.profile_error, broker_job_.get()};
   startup_stage_ = "runtime.create-binder-broker";
   // Only this trusted native broker owns network sockets. Guest AppContainers
   // retain custom grant SIDs only: they cannot bypass per-request authorization
@@ -2616,6 +2623,15 @@ DWORD Session::Run(const std::wstring& executable, std::unique_ptr<HostDisk> sel
   media_worker_ = std::thread([this] {
     media_control_->ServeDesktopMedia([this](const auto& request, HANDLE broker, HANDLE* process) {
       return LaunchDesktopMedia(request, broker, process);
+    }, [this](const auto& request,HANDLE broker,uint32_t* seals) -> DWORD {
+      if (!request.data_handle || request.policy_handle || request.controls_handle || request.info_only ||
+          request.owner || request.label_chars || request.stream || request.acquired ||
+          !std::all_of(request.label.begin(),request.label.end(),[](auto c){return c==0;}) ||
+          !std::all_of(request.package_sid.begin(),request.package_sid.end(),[](auto c){return c==0;}) ||
+          request.endpoint.family || request.endpoint.port || request.endpoint.scope || request.endpoint.reserved ||
+          !std::all_of(std::begin(request.endpoint.address),std::end(request.endpoint.address),[](auto c){return c==0;}))
+        return ERROR_INVALID_PARAMETER;
+      return InspectBrokerFileSeals(broker,request.data_handle,desktop_token_.get(),seals);
     });
     SetEvent(stop_);
   });
