@@ -60,7 +60,7 @@ jobs:
           BUILD_TOOLS_DIR="$tools" tests/apps/popupapp/build.sh ui-java \
             --framework-res ui-old/core/artifacts/framework/framework-res.apk \
             --framework-classes ui-compiler/framework --core-classes ui-compiler/coremod
-          javac -source 17 -target 17 --system=none --module-path ui-compiler/coremod \
+          javac -source 17 -target 17 -XDstringConcat=inline --system=none --module-path ui-compiler/coremod \
             -cp ui-java/gesher-app-classes.jar -d ui-witness .github/ci-diagnostics/UiReplayCompat.java
           java -cp "$R8_JAR" com.android.tools.r8.D8 --release --min-api 36 --output ui-witness ui-witness/UiReplayCompat.class
           cp ui-witness/classes.dex ui-java/ui-replay-compat.dex
