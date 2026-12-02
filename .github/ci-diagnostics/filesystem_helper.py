@@ -22,12 +22,12 @@ size_t LocalPairEndpointCountForFixture();
 #endif
 """
 TARGET_FILE = 'compat/usb_storage/CMakeLists.txt'
-HELPER_SOURCE = 'c4010405449f4ad658bc48a6f665e895c7ac9274'
+HELPER_SOURCE = '1bf0594b8ee7e6f5af2c46c6434ac46e9c584cf3'
 LLVM_ARCHIVE_SHA256 = '5f9c6ed95b2d4bdb2869a488c5fd5857fbdabcf288a0aa3eb1da43f6a08d8ab4'
 # Exact reviewed production WFP enumeration repair and its actual kernel controls.
 INTENTIONAL_DELTAS = {
     'compat/usb_storage/native_network_policy.cc': dict(before='de210049250381f5d5df289330db73f9bc3d29f616da130f1a377de9296af2ab', after='007a3445b49b93c14188b2bb4eb6d6c131ea75aaa7b1ce3ef890b3adabc55809'),
-    'tests/native/native_network_policy_test.cc': dict(before='1ee1d1752b0b33500819aca76096af7908e7d9344761b1b233a797348cc175a0', after='95dbc7c323694db2cf277c11ddf3989fbb18d9f62060549fbe79860493758d69'),
+    'tests/native/native_network_policy_test.cc': dict(before='1ee1d1752b0b33500819aca76096af7908e7d9344761b1b233a797348cc175a0', after='08a206d1d6cb83530f33acd17265d4d7e9ecd9c23b5944cbb6f23c5db9e7390c'),
 }
 
 
