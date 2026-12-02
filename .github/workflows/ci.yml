@@ -168,4 +168,3 @@ jobs:
           name: protected-launch-unobserved-native-${{ matrix.os }}
           path: usb-protected-launch.log
           if-no-files-found: error
-
