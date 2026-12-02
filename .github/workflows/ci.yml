@@ -29,6 +29,8 @@ jobs:
         run: git fetch --no-tags origin 8ff0fe0031f711d3e7c927b055664da54bcf2bc3
       - name: Exact serialized Java provenance and identity-rejection regression
         run: python3 .github/ci-diagnostics/test_ui_replay_provenance.py
+      - name: Explicit older native identity and assembly byte regressions
+        run: python3 .github/ci-diagnostics/test_ui_old_vm.py
       - name: Verify explicit older supplier ledger and compiler inputs
         run: |
           python3 .github/ci-diagnostics/ui_replay.py receive

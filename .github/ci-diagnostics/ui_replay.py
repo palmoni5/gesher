@@ -28,7 +28,9 @@ SOURCE = '6994cf90c1ca4a5aefae1ea98b3db8da4bcd161d'
 MANIFEST = 'tools/ci/test_shard_artifacts.json'
 POLICY = (MANIFEST, 'tools/ci/artifact_receipt.py', 'tools/ci/artifact_candidates.py',
           'tools/ci/github_read.py', 'tools/ci/github_jobs.py', 'tools/ci/receipt_identity.py',
-          'tools/surface/download-verified-artifact.py', 'tools/surface/assemble-artifacts.py')
+          'tools/surface/download-verified-artifact.py', 'tools/surface/assemble-artifacts.py',
+          'tools/web3/host_roles.py', 'tools/toolchain/selected_link.py',
+          'tools/toolchain/prepare_host_pthread.py', 'tools/package/gesher.iss')
 UI_PATHS = ('app', 'assets/webview-auth-extension', 'compat/webview', 'compat/hwui',
             'compat/ui', 'tests/apps/popupapp', 'tests/apps/webapp', 'tests/webview',
             'tests/windows/run-tests.ps1', 'tests/windows/test-shards.json',
@@ -349,6 +351,49 @@ def verify_provenance_identity(provenance, consumer):
     require(provenance['source_proof'] == source_proof(consumer), 'Java source proof mismatch')
 
 
+def verify_old_vm(directory, original):
+    # The ordinary host-role CLI intentionally accepts only its current run.
+    # Here the sealed bundle has already authenticated an explicitly older run.
+    # Prove that assembly retained every byte of that native supplier, then use
+    # the unchanged portable selected-link verifier with its ORIGINAL context.
+    # No current-run identity or GITHUB_* variable is substituted.
+    import importlib.util
+    require(original.is_dir() and not original.is_symlink(), 'Missing older native supplier directory')
+    for file in original.rglob('*'):
+        require(not file.is_symlink(), 'Linked older native supplier member')
+        if file.is_dir():
+            continue
+        target = directory / file.relative_to(original)
+        require(file.is_file() and not file.is_symlink() and target.is_file()
+                and not target.is_symlink() and sha(file) == sha(target),
+                f'Older native supplier changed during assembly: {file.relative_to(original)}')
+    expected = dict(source=PRODUCER['checkout'], repository=PRODUCER['repo'],
+                    repository_id=PRODUCER['repo_id'], run=PRODUCER['run_id'],
+                    attempt=PRODUCER['attempt'], event='workflow_dispatch',
+                    supplier_head=PRODUCER['head'], head_repository_id=PRODUCER['head_repo'])
+    role = json.loads((directory / 'web3-production-role.json').read_text(encoding='utf-8'))
+    require(all(role.get(key) == value for key, value in expected.items()),
+            'Older VM role differs from its explicit authenticated producer')
+    require(role.get('role') == 'production' and role.get('test_hook_compiled') is False
+            and role.get('executable') == 'dalvikvm.exe', 'Not the older default production VM')
+    require(sha(directory / 'dalvikvm.exe') == role['executable_sha256']
+            and sha(directory / 'dalvikvm.map') == role['executable_map_sha256'],
+            'Older VM executable/map differs from its sealed role')
+    spec = importlib.util.spec_from_file_location('ui_old_vm_roles', ROOT / 'tools/web3/host_roles.py')
+    roles = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(roles)
+    require(roles.SENTINEL not in (directory / 'dalvikvm.exe').read_bytes()
+            and not (directory / roles.HOOK).exists(), 'Query hook present in ordinary UI runtime')
+    roles.installer_excludes_fixture()
+    links = role.get('selected_link')
+    if links is not None:
+        require(isinstance(links, dict) and 'dalvikvm.exe' in links, 'Missing older VM selected link')
+        links = {'dalvikvm.exe': links['dalvikvm.exe']}
+    roles.verify_selected(directory, links, role['compiler'], expected, {'dalvikvm.exe'}, 'production')
+    print('UI_REPLAY_OLDER_VM ' + json.dumps(dict(scope=SCOPE, producer=expected,
+          executable_sha256=role['executable_sha256'], map_sha256=role['executable_map_sha256']), sort_keys=True))
+
+
 def assemble():
     consumer = context()
     source_proof(consumer)
@@ -372,7 +417,7 @@ def assemble():
         if prefix:
             command += ['--prefix', prefix]
         subprocess.run(command, check=True)
-    subprocess.run([sys.executable, 'tools/web3/host_roles.py', 'verify', '--dist', 'dist'], check=True)
+    verify_old_vm(ROOT / 'dist', ROOT / 'ui-old/core/artifacts/windows_x64')
     write(ROOT / 'ui-fresh-context.json', dict(scope=SCOPE, supplier=fresh, provenance=provenance))
 
 

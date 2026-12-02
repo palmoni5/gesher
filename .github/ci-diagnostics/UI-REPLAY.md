@@ -14,6 +14,14 @@ Successful producer job, repository, run, attempt, source, upload window,
 artifact digest and every bundle member remain checked; supplier identity is
 read again after download. The separate real consumer context is checked too.
 
+The normal host-role CLI requires a same-run producer and cannot authenticate
+an older role as current. Instead this adapter verifies that every assembled
+Windows native supplier member retains its sealed bytes, binds the production
+VM role and executable/map to the explicit older context, rejects query hooks,
+and calls the unchanged portable selected-link verifier for that VM with its
+original producer context. Those verification sources are compared byte for
+byte too. This is older-VM component evidence, not a current full-role receipt.
+
 Git comparisons require byte-equivalent receipt/assembly policy. The selected
 UI, build and windowing-check paths may differ only in the three diagnostic
 files pinned to production **6994cf90c1ca4a5aefae1ea98b3db8da4bcd161d**:
