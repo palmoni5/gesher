@@ -102,7 +102,7 @@ def source_proof(consumer):
         require((ROOT / relative).read_bytes().replace(b'\r\n', b'\n') == raw.replace(b'\r\n', b'\n'),
                 f'Checkout differs from committed policy: {relative}')
         policy[relative] = hashlib.sha256(raw).hexdigest()
-    return dict(diagnostic_source=SOURCE, compared_paths=UI_PATHS,
+    return dict(diagnostic_source=SOURCE, compared_paths=list(UI_PATHS),
                 intended_differences={path: dict(old=hashlib.sha256(blob(PRODUCER['checkout'], path)).hexdigest(),
                                                 new=hashlib.sha256(blob(consumer['checkout'], path)).hexdigest())
                                       for path in sorted(CHANGED)},
@@ -343,6 +343,12 @@ def copy_source_inputs(source, destination, known):
                 excluded_non_source_regular_files=excluded_regular, source_links=links)
 
 
+def verify_provenance_identity(provenance, consumer):
+    require(provenance['consumer'] == consumer, 'Java consumer provenance identity mismatch')
+    require(provenance['producer'] == PRODUCER, 'Java older-producer provenance identity mismatch')
+    require(provenance['source_proof'] == source_proof(consumer), 'Java source proof mismatch')
+
+
 def assemble():
     consumer = context()
     source_proof(consumer)
@@ -351,8 +357,7 @@ def assemble():
     require({p.name for p in directory.iterdir()} == {*PRODUCTS, 'ui-java-provenance.json'},
             'Unexpected fresh Java archive members')
     provenance = json.loads((directory / 'ui-java-provenance.json').read_text())
-    require(provenance['consumer'] == consumer and provenance['producer'] == PRODUCER
-            and provenance['source_proof'] == source_proof(consumer), 'Java provenance identity mismatch')
+    verify_provenance_identity(provenance, consumer)
     for name in PRODUCTS:
         require(provenance['products'][name] == dict(sha256=sha(directory / name), size=(directory / name).stat().st_size),
                 f'New Java bytes differ: {name}')
