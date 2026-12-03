@@ -108,7 +108,7 @@ def source_proof(checkout):
             entry = entry.replace('${CMAKE_SOURCE_DIR}', str(SOURCE)).replace('${CMAKE_CURRENT_LIST_DIR}', str(SOURCE / 'compat/usb_storage'))
             paths.append((SOURCE / 'compat/usb_storage' / entry).resolve())
         source_lists[target] = paths
-    require(tuple(map(len, source_lists.values())) == (27, 8, 3, 1, 1), 'Production source lists changed')
+    require(tuple(map(len, source_lists.values())) == (27, 9, 3, 1, 1), 'Production source lists changed')
     pending = [path for paths in source_lists.values() for path in paths]
     pending += [SOURCE / 'compat/usb_storage/protected_runtime.manifest']
     closure = {}
@@ -177,8 +177,8 @@ def build(context):
     subprocess.run(['cmake', '--build', str(output), '--target', *TARGETS, '--verbose'], check=True)
     commands = [entry for entry in json.loads((output / 'compile_commands.json').read_text())
                 if any(target + '.dir' in entry['command'] for target in TARGETS)]
-    require(len([entry for entry in commands if Path(entry['file']).suffix != '.rc']) == 39 and len(commands) == 40,
-            'Expected 26 authority C++ +8 admission +3 source-ACL +2 raw-DNS compilations, plus one RC')
+    require(len([entry for entry in commands if Path(entry['file']).suffix != '.rc']) == 40 and len(commands) == 41,
+            'Expected 26 authority C++ +9 admission +3 source-ACL +2 raw-DNS compilations, plus one RC')
     for target in TARGETS:
         actual = sorted(str(Path(entry['file']).resolve()) for entry in commands if target + '.dir' in entry['command'])
         expected = sorted(str((SOURCE / path).resolve()) for path in proof['target_sources'][target])
