@@ -20,12 +20,15 @@ with tempfile.TemporaryDirectory(prefix='binder-role-') as td:
         header = work / 'binder_endpoint.h'
         header.write_bytes(subprocess.check_output(['git', 'show',
             a.source_ref + ':compat/posix/include/gesher/binder_endpoint.h'], cwd=ROOT))
+        for name in ('audio_device_state.h', 'binder_bootstrap.h', 'windows_process_identity.h'):
+            (work / name).write_bytes(subprocess.check_output(['git', 'show',
+                a.source_ref + ':compat/posix/include/gesher/' + name], cwd=ROOT))
         candidate = work / 'role.cc'
         candidate.write_text(source.read_text(encoding='utf-8-sig').replace(
             '../../compat/posix/include/gesher/binder_endpoint.h', header.as_posix()))
         source = candidate
     subprocess.run([a.cxx, '/nologo', '/std:c++20', '/EHsc', '/W4', '/WX', '/MT',
-                    '/D_WIN32_WINNT=0x0A00', '/DNOMINMAX', '/I' + str(ROOT / 'compat/posix/include/gesher'),
+                    '/D_WIN32_WINNT=0x0A00', '/DNOMINMAX',
                     str(source), '/Fe:' + str(exe),
                     '/link', 'advapi32.lib', 'userenv.lib'], cwd=work, check=True, timeout=90)
     result = subprocess.run([str(exe)], cwd=work, capture_output=True, text=True, timeout=45)
