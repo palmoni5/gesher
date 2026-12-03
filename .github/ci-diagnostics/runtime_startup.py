@@ -17,13 +17,13 @@ from installer_component import ROOT, UNCHANGED, committed, git, receipts, requi
 from filesystem_helper import LLVM_ARCHIVE_SHA256, digest
 import github_jobs as jobs_api
 
-CURRENT = '3c4668ac189fc27a5455b1f03a604a4abb163d31'
+CURRENT = 'af904af34ea377741e2aae6c6d17fe588d084b8b'
 RETAINED = 'a719ab1241f9032a1fa8da22759923b07c948911'
 RUN = '47016710811'
 WORKFLOW = 'pr644-runtime-startup-diagnostic'
 ARTIFACT = 'pr644-current-runtime-components'
 TARGETS = ('gesher-usb-authority', 'binder_protected_admission_test', 'private_system_view_acl_test',
-           'raw_dns_probe', 'raw_dns_transport_test')
+           'raw_dns_probe', 'raw_dns_transport_test', 'gesher-filesystem-host', 'desktop_filesystem_host_test')
 ATTEMPTS = {'windows-x64': 1, 'graphics': 1, 'angle': 1, 'arm64': 1,
             'framework': 2, 'boot-image': 2, 'media': 2, 'filesystem-tools': 2}
 RECIPE = 'cmake/aosp/servicemanager.cmake'
@@ -69,13 +69,20 @@ def binder_recipe():
 def dns_recipes():
     raw = committed(SOURCE, CURRENT, RECIPE)
     result = {}
-    for target in TARGETS[3:]:
+    for target in TARGETS[3:5]:
         start = raw.index(b'add_executable(' + target.encode() + b' EXCLUDE_FROM_ALL')
         end = raw.index(b'\n\nadd_executable(', start)
         result[target] = raw[start:end] + b'\n'
     require(b'add_dependencies(binder_protected_admission_test raw_dns_probe)\n' in result['raw_dns_probe'],
             'Actual admission/probe dependency changed')
     return result
+
+
+def filesystem_recipe():
+    raw = committed(SOURCE, CURRENT, 'cmake/aosp/media.cmake')
+    start = raw.index(b'add_executable(desktop_filesystem_host_test EXCLUDE_FROM_ALL\n')
+    end = raw.index(b'add_dependencies(desktop_filesystem_host_test gesher-filesystem-host)\n', start)
+    return raw[start:end] + b'add_dependencies(desktop_filesystem_host_test gesher-filesystem-host)\n'
 
 
 def source_proof(checkout):
@@ -99,7 +106,8 @@ def source_proof(checkout):
     authority = committed(SOURCE, CURRENT, 'compat/usb_storage/CMakeLists.txt')
     source_lists = {}
     for target, raw in ((TARGETS[0], authority), (TARGETS[1], recipe), (TARGETS[2], authority),
-                        (TARGETS[3], dns[TARGETS[3]]), (TARGETS[4], dns[TARGETS[4]])):
+                        (TARGETS[3], dns[TARGETS[3]]), (TARGETS[4], dns[TARGETS[4]]),
+                        (TARGETS[5], authority), (TARGETS[6], filesystem_recipe())):
         args = re.search(rb'add_executable\(' + target.encode() + rb'\s+(.*?)\)', raw, re.S).group(1).decode().split()
         paths = []
         for entry in args:
@@ -108,7 +116,7 @@ def source_proof(checkout):
             entry = entry.replace('${CMAKE_SOURCE_DIR}', str(SOURCE)).replace('${CMAKE_CURRENT_LIST_DIR}', str(SOURCE / 'compat/usb_storage'))
             paths.append((SOURCE / 'compat/usb_storage' / entry).resolve())
         source_lists[target] = paths
-    require(tuple(map(len, source_lists.values())) == (27, 9, 3, 1, 1), 'Production source lists changed')
+    require(tuple(map(len, source_lists.values())) == (27, 9, 3, 1, 1, 6, 1), 'Production source lists changed')
     pending = [path for paths in source_lists.values() for path in paths]
     pending += [SOURCE / 'compat/usb_storage/protected_runtime.manifest']
     closure = {}
@@ -137,6 +145,7 @@ def source_proof(checkout):
                 raw_dns_pe_guard_sha256=hashlib.sha256(guard).hexdigest(),
                 inactive_media_include_blocks_sha256=[hashlib.sha256(block).hexdigest() for block in inactive],
                 authority_cmake_sha256=hashlib.sha256(authority).hexdigest(),
+                filesystem_recipe_sha256=hashlib.sha256(filesystem_recipe()).hexdigest(),
                 toolchain_sha256=hashlib.sha256(committed(SOURCE, CURRENT, 'cmake/toolchain-llvm-mingw.cmake')).hexdigest())
 
 
@@ -166,7 +175,7 @@ def build(context):
     require(git(bionic, 'rev-parse', 'android-16.0.0_r4^{commit}').decode().strip() == aosp_revision
             and not git(bionic, 'status', '--porcelain'), 'Modified or unpinned bionic headers')
     generated = ROOT / 'diagnostic-binder-target.cmake'
-    generated.write_bytes((binder_recipe() + b'\n' + b'\n'.join(dns_recipes().values())).replace(
+    generated.write_bytes((binder_recipe() + b'\n' + b'\n'.join(dns_recipes().values()) + b'\n' + filesystem_recipe()).replace(
         b'${CMAKE_SOURCE_DIR}', b'${GESHER_SOURCE}'))
     output = ROOT / 'diagnostic-build'
     subprocess.run(['cmake', '-G', 'Ninja', '-S', str(ROOT / '.github/ci-diagnostics/runtime-build'), '-B', str(output),
@@ -177,8 +186,8 @@ def build(context):
     subprocess.run(['cmake', '--build', str(output), '--target', *TARGETS, '--verbose'], check=True)
     commands = [entry for entry in json.loads((output / 'compile_commands.json').read_text())
                 if any(target + '.dir' in entry['command'] for target in TARGETS)]
-    require(len([entry for entry in commands if Path(entry['file']).suffix != '.rc']) == 40 and len(commands) == 41,
-            'Expected 26 authority C++ +9 admission +3 source-ACL +2 raw-DNS compilations, plus one RC')
+    require(len([entry for entry in commands if Path(entry['file']).suffix != '.rc']) == 47 and len(commands) == 48,
+            'Expected 26 authority C++ +9 admission +3 source-ACL +2 raw-DNS +7 filesystem compilations, plus one RC')
     for target in TARGETS:
         actual = sorted(str(Path(entry['file']).resolve()) for entry in commands if target + '.dir' in entry['command'])
         expected = sorted(str((SOURCE / path).resolve()) for path in proof['target_sources'][target])
