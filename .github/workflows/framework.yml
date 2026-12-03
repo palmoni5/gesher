@@ -47,7 +47,7 @@ permissions:
 concurrency:
   # github.workflow is the caller's ("ci") when ci.yml runs this one.
   # Preserve each candidate's framework producer in this one personal-fork branch.
-  group: ${{ github.workflow }}-framework-${{ github.ref }}${{ github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation' && github.event_name == 'workflow_dispatch' && format('-{0}', github.sha) || '' }}
+  group: ${{ github.workflow }}-framework-${{ github.ref }}${{ github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation-af904' && github.event_name == 'workflow_dispatch' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -223,7 +223,7 @@ jobs:
           ls -la dist-host dist-host/protobuf
 
       - name: Retain host compiler objects for this fork validation branch
-        if: ${{ always() && !cancelled() && github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation' && runner.environment == 'github-hosted' && steps.reuse.outputs.build == 'true' && steps.host-generators.outputs.hit != 'true' }}
+        if: ${{ always() && !cancelled() && github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation-af904' && runner.environment == 'github-hosted' && steps.reuse.outputs.build == 'true' && steps.host-generators.outputs.hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/ccache

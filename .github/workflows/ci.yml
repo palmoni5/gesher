@@ -22,7 +22,7 @@ permissions:
 # collapses to the newest commit.
 concurrency:
   # Preserve each candidate's runtime evidence in this one personal-fork branch.
-  group: ci-run-${{ github.event_name == 'push' && github.ref_type == 'tag' && 'release-' || '' }}${{ github.event.pull_request.number || github.ref }}${{ github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation' && github.event_name == 'workflow_dispatch' && format('-{0}', github.sha) || '' }}
+  group: ci-run-${{ github.event_name == 'push' && github.ref_type == 'tag' && 'release-' || '' }}${{ github.event.pull_request.number || github.ref }}${{ github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation-af904' && github.event_name == 'workflow_dispatch' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: ${{ github.event_name != 'push' && github.ref != 'refs/heads/main' }}
 
 env:
@@ -1511,7 +1511,7 @@ jobs:
           ninja -C out font_environment_test
 
       - name: Retain compiler objects for this fork validation branch
-        if: ${{ always() && !cancelled() && github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation' && runner.environment == 'github-hosted' }}
+        if: ${{ always() && !cancelled() && github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation-af904' && runner.environment == 'github-hosted' }}
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/ccache

@@ -32,11 +32,11 @@ EXCEPTIONS = {
 
 # Explicit personal-fork deviation: retain this one validation branch's ccache.
 # Canonical cache policy stays main-only; every field here is part of the guard.
-FORK_RUNTIME_CACHE_STEP = {'name': 'Retain compiler objects for this fork validation branch', 'if': "${{ always() && !cancelled() && github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation' && runner.environment == 'github-hosted' }}", 'uses': 'actions/cache/save@v4', 'with': {'path': '~/.cache/ccache', 'key': 'ccache-runtime-${{ github.sha }}'}}
+FORK_RUNTIME_CACHE_STEP = {'name': 'Retain compiler objects for this fork validation branch', 'if': "${{ always() && !cancelled() && github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation-af904' && runner.environment == 'github-hosted' }}", 'uses': 'actions/cache/save@v4', 'with': {'path': '~/.cache/ccache', 'key': 'ccache-runtime-${{ github.sha }}'}}
 
 
 # Explicit personal-fork deviation: compiler objects only, never sealed generators.
-FORK_HOST_CACHE_STEP = {'name': 'Retain host compiler objects for this fork validation branch', 'if': "${{ always() && !cancelled() && github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation' && runner.environment == 'github-hosted' && steps.reuse.outputs.build == 'true' && steps.host-generators.outputs.hit != 'true' }}", 'uses': 'actions/cache/save@v4', 'with': {'path': '~/.cache/ccache', 'key': 'ccache-host-tools-${{ github.run_id }}'}}
+FORK_HOST_CACHE_STEP = {'name': 'Retain host compiler objects for this fork validation branch', 'if': "${{ always() && !cancelled() && github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation-af904' && runner.environment == 'github-hosted' && steps.reuse.outputs.build == 'true' && steps.host-generators.outputs.hit != 'true' }}", 'uses': 'actions/cache/save@v4', 'with': {'path': '~/.cache/ccache', 'key': 'ccache-host-tools-${{ github.run_id }}'}}
 
 
 def expression(text):
@@ -154,7 +154,7 @@ class CachePolicyTest(unittest.TestCase):
         self.assertEqual(violations(workflow(FORK_RUNTIME_CACHE_STEP, name=name)), [])
         self.assertTrue(violations(workflow(FORK_RUNTIME_CACHE_STEP, name='another-workflow.yml')))
         for guard in ('always()', '!cancelled()', "github.repository == 'palmoni5/gesher'",
-                      "github.ref == 'refs/heads/codex/ci-pr644-final-validation'",
+                      "github.ref == 'refs/heads/codex/ci-pr644-final-validation-af904'",
                       "runner.environment == 'github-hosted'"):
             altered = dict(FORK_RUNTIME_CACHE_STEP)
             altered['if'] = altered['if'].replace(guard, 'true', 1)
@@ -173,7 +173,7 @@ class CachePolicyTest(unittest.TestCase):
         self.assertEqual(violations(workflow(FORK_HOST_CACHE_STEP, name=name)), [])
         self.assertTrue(violations(workflow(FORK_HOST_CACHE_STEP, name='another-workflow.yml')))
         for guard in ('always()', '!cancelled()', "github.repository == 'palmoni5/gesher'",
-                      "github.ref == 'refs/heads/codex/ci-pr644-final-validation'",
+                      "github.ref == 'refs/heads/codex/ci-pr644-final-validation-af904'",
                       "runner.environment == 'github-hosted'", "steps.reuse.outputs.build == 'true'",
                       "steps.host-generators.outputs.hit != 'true'"):
             altered = dict(FORK_HOST_CACHE_STEP)
