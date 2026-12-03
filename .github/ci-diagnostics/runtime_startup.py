@@ -1,6 +1,6 @@
 """Fork-only mixed-runtime startup diagnostic; never a canonical runtime receipt.
 
-Only the authority and standalone admission fixture are built from CURRENT.
+Only the authority, standalone admission and source-ACL fixtures are built from CURRENT.
 Every other runtime member retains its historical full-workflow producer and
 attempt. Existing receipt/digest/archive/assembly acceptance code is unchanged.
 """
@@ -16,12 +16,12 @@ import sys
 from installer_component import ROOT, UNCHANGED, committed, git, receipts, require
 from filesystem_helper import LLVM_ARCHIVE_SHA256, digest
 
-CURRENT = '914d46ba85137c701d7468f7f9a426dc8c544233'
+CURRENT = 'd5361e1ac8cd81abd037de8e382beca700f88dfd'
 RETAINED = 'a719ab1241f9032a1fa8da22759923b07c948911'
 RUN = '47016710811'
 WORKFLOW = 'pr644-runtime-startup-diagnostic'
 ARTIFACT = 'pr644-current-runtime-components'
-TARGETS = ('gesher-usb-authority', 'binder_protected_admission_test')
+TARGETS = ('gesher-usb-authority', 'binder_protected_admission_test', 'private_system_view_acl_test')
 ATTEMPTS = {'windows-x64': 1, 'graphics': 1, 'angle': 1, 'arm64': 1,
             'framework': 2, 'boot-image': 2, 'media': 2, 'filesystem-tools': 2}
 RECIPE = 'cmake/aosp/servicemanager.cmake'
@@ -73,7 +73,7 @@ def source_proof():
                 'Compiler defaults differ from production')
     authority = committed(SOURCE, CURRENT, 'compat/usb_storage/CMakeLists.txt')
     source_lists = {}
-    for target, raw in ((TARGETS[0], authority), (TARGETS[1], recipe)):
+    for target, raw in ((TARGETS[0], authority), (TARGETS[1], recipe), (TARGETS[2], authority)):
         args = re.search(rb'add_executable\(' + target.encode() + rb'\s+(.*?)\)', raw, re.S).group(1).decode().split()
         paths = []
         for entry in args:
@@ -82,7 +82,7 @@ def source_proof():
             entry = entry.replace('${CMAKE_SOURCE_DIR}', str(SOURCE)).replace('${CMAKE_CURRENT_LIST_DIR}', str(SOURCE / 'compat/usb_storage'))
             paths.append((SOURCE / 'compat/usb_storage' / entry).resolve())
         source_lists[target] = paths
-    require(tuple(map(len, source_lists.values())) == (27, 8), 'Production source lists changed')
+    require(tuple(map(len, source_lists.values())) == (27, 8, 3), 'Production source lists changed')
     pending = [path for paths in source_lists.values() for path in paths]
     pending += [SOURCE / 'compat/usb_storage/protected_runtime.manifest']
     closure = {}
@@ -148,8 +148,8 @@ def build(context):
     subprocess.run(['cmake', '--build', str(output), '--target', *TARGETS, '--verbose'], check=True)
     commands = [entry for entry in json.loads((output / 'compile_commands.json').read_text())
                 if any(target + '.dir' in entry['command'] for target in TARGETS)]
-    require(len([entry for entry in commands if Path(entry['file']).suffix != '.rc']) == 34,
-            'Expected 26 authority C++ +8 admission source compilations')
+    require(len([entry for entry in commands if Path(entry['file']).suffix != '.rc']) == 37,
+            'Expected 26 authority C++ +8 admission +3 source-ACL compilations')
     require(all('GESHER_AUDIO_RENDER_BROKER' not in entry['command'] and 'GESHER_CAMERA_BROKER_HOST' not in entry['command']
                 for entry in commands), 'Inactive media includes were enabled')
     supplier = ROOT / 'runtime-component'
@@ -160,7 +160,7 @@ def build(context):
         require(file.is_file(), 'Missing actual component output')
         shutil.copy2(file, supplier / file.name)
         executables[file.name] = dict(sha256=digest(file), size=file.stat().st_size)
-    save('runtime-component/provenance.json', dict(scope='Current authority and standalone admission fixture only; no complete current runtime',
+    save('runtime-component/provenance.json', dict(scope='Current authority, standalone admission and NTFS source-ACL fixtures only; no complete current runtime',
         consumer=context, proof=proof, compiler_asset={key: asset[key] for key in ('id', 'name', 'digest', 'size')},
         bionic=dict(tag='android-16.0.0_r4', revision=aosp_revision), compile_commands=commands, executables=executables))
     receipts.check_run(context)

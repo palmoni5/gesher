@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 914d46ba85137c701d7468f7f9a426dc8c544233
+          ref: d5361e1ac8cd81abd037de8e382beca700f88dfd
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -28,7 +28,7 @@ jobs:
           ref: a719ab1241f9032a1fa8da22759923b07c948911
           path: producer-source
           persist-credentials: false
-      - name: Build the exact current authority and standalone admission fixture
+      - name: Build the exact current authority, admission and source ACL fixtures
         run: python3 .github/ci-diagnostics/runtime_startup.py build
       - name: Upload current component supplier
         uses: actions/upload-artifact@v4
@@ -55,7 +55,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 914d46ba85137c701d7468f7f9a426dc8c544233
+          ref: d5361e1ac8cd81abd037de8e382beca700f88dfd
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -76,6 +76,12 @@ jobs:
         shell: pwsh
         run: |
           & .\runtime-component\binder_protected_admission_test.exe 2>&1 | Tee-Object -FilePath native-admission.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise actual NTFS source ACL positive and negative controls independently
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          & .\runtime-component\private_system_view_acl_test.exe 2>&1 | Tee-Object -FilePath source-acl.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Assemble retained bytes and explicitly replace only the authority component
         id: assemble
@@ -118,6 +124,7 @@ jobs:
             retained-owners.json
             runtime-component/provenance.json
             native-admission.log
+            source-acl.log
             cardwake-startup.log
             diagnostic-installer-digests.log
             out/usb-authority-installer.log
