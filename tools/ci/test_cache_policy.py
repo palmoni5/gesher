@@ -35,6 +35,10 @@ EXCEPTIONS = {
 FORK_RUNTIME_CACHE_STEP = {'name': 'Retain compiler objects for this fork validation branch', 'if': "${{ always() && !cancelled() && github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation' && runner.environment == 'github-hosted' }}", 'uses': 'actions/cache/save@v4', 'with': {'path': '~/.cache/ccache', 'key': 'ccache-runtime-${{ github.sha }}'}}
 
 
+# Explicit personal-fork deviation: compiler objects only, never sealed generators.
+FORK_HOST_CACHE_STEP = {'name': 'Retain host compiler objects for this fork validation branch', 'if': "${{ always() && !cancelled() && github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation' && runner.environment == 'github-hosted' && steps.reuse.outputs.build == 'true' && steps.host-generators.outputs.hit != 'true' }}", 'uses': 'actions/cache/save@v4', 'with': {'path': '~/.cache/ccache', 'key': 'ccache-host-tools-${{ github.run_id }}'}}
+
+
 def expression(text):
     """Compare expressions independent of ${{ }} wrapping and spacing."""
     text = str(text or '').strip()
@@ -89,6 +93,10 @@ def violations(files):
             if name == '.github/workflows/ci.yml' and step.get('name') == FORK_RUNTIME_CACHE_STEP['name']:
                 if step != FORK_RUNTIME_CACHE_STEP:
                     found.append(f'{label}: fork runtime cache differs from its exact reviewed step')
+                continue
+            if name == '.github/workflows/framework.yml' and step.get('name') == FORK_HOST_CACHE_STEP['name']:
+                if step != FORK_HOST_CACHE_STEP:
+                    found.append(f'{label}: fork host compiler cache differs from its exact reviewed step')
                 continue
             if what == 'local-save':
                 if local is None:
@@ -158,6 +166,26 @@ class CachePolicyTest(unittest.TestCase):
             with self.subTest(changed_field=field):
                 self.assertTrue(violations(workflow(altered, name=name)))
         altered = dict(FORK_RUNTIME_CACHE_STEP, uses='actions/cache/save@v3')
+        self.assertTrue(violations(workflow(altered, name=name)))
+
+    def test_exact_fork_host_cache_exception_rejects_changed_guards_or_storage(self):
+        name = '.github/workflows/framework.yml'
+        self.assertEqual(violations(workflow(FORK_HOST_CACHE_STEP, name=name)), [])
+        self.assertTrue(violations(workflow(FORK_HOST_CACHE_STEP, name='another-workflow.yml')))
+        for guard in ('always()', '!cancelled()', "github.repository == 'palmoni5/gesher'",
+                      "github.ref == 'refs/heads/codex/ci-pr644-final-validation'",
+                      "runner.environment == 'github-hosted'", "steps.reuse.outputs.build == 'true'",
+                      "steps.host-generators.outputs.hit != 'true'"):
+            altered = dict(FORK_HOST_CACHE_STEP)
+            altered['if'] = altered['if'].replace(guard, 'true', 1)
+            with self.subTest(missing_guard=guard):
+                self.assertTrue(violations(workflow(altered, name=name)))
+        for field, value in (('key', 'unrelated-fixed-key'), ('path', 'out/host-tools-cache')):
+            altered = dict(FORK_HOST_CACHE_STEP)
+            altered['with'] = dict(altered['with'], **{field: value})
+            with self.subTest(changed_field=field):
+                self.assertTrue(violations(workflow(altered, name=name)))
+        altered = dict(FORK_HOST_CACHE_STEP, uses='actions/cache/save@v3')
         self.assertTrue(violations(workflow(altered, name=name)))
 
     def test_compliant_pair_and_ungoverned_keys(self):

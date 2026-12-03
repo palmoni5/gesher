@@ -221,6 +221,13 @@ jobs:
           cp out/host/protobuf/protoc dist-host/protobuf/
           ls -la dist-host dist-host/protobuf
 
+      - name: Retain host compiler objects for this fork validation branch
+        if: ${{ always() && !cancelled() && github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation' && runner.environment == 'github-hosted' && steps.reuse.outputs.build == 'true' && steps.host-generators.outputs.hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-host-tools-${{ github.run_id }}
+
       - name: Save compiler output
         if: always() && steps.reuse.outputs.build == 'true' && steps.host-generators.outputs.hit != 'true' && runner.environment != 'self-hosted'
         uses: palmoni5/gesher/.github/actions/local-build-cache@e5eb64d95271bc83c4eb40c9a069a2a45acac11c
