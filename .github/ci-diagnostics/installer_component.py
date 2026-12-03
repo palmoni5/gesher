@@ -61,7 +61,8 @@ def receive_helper(consumer):
     require(receipts.supplier_identity((job, item)) == receipts.supplier_identity((current_job, current_item)),
             'Real helper supplier identity changed during download')
     expected = ['filesystem-helper-provenance.json', 'gesher-filesystem-host.exe',
-                'native_network_policy_test.exe', 'compiler_admission_test.exe', 'private_data_migration_test.exe']
+                'native_network_policy_test.exe', 'compiler_admission_test.exe', 'private_data_migration_test.exe',
+                'package_resources_broker_test.exe']
     require(sorted(path.name for path in destination.iterdir()) == sorted(expected), 'Unexpected component archive members')
     from filesystem_helper import source_proof, digest
     provenance = json.loads((destination / 'filesystem-helper-provenance.json').read_text())

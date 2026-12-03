@@ -12,20 +12,29 @@ sys.path.insert(0, str(ROOT / '.github/ci-diagnostics'))
 from installer_component import PRODUCER, committed, git, receipts, require
 
 BUILD_TARGETS = ('gesher-filesystem-host', 'native_network_policy_test',
-                 'compiler_admission_test', 'private_data_migration_test')
+                 'compiler_admission_test', 'private_data_migration_test',
+                 'package_resources_broker_test')
 OUTPUT_FIXES = tuple(f'set_target_properties({target} PROPERTIES\n'
                     '  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")\n'
-                    for target in BUILD_TARGETS)
+                    for target in BUILD_TARGETS[:4])
 FIXTURE_DECLARATION = b"""#ifdef GESHER_BINDER_PEER_FIXTURE
 // Isolated native fixture observation; ordinary builds expose no test API.
 size_t LocalPairEndpointCountForFixture();
 #endif
 """
 TARGET_FILE = 'compat/usb_storage/CMakeLists.txt'
-HELPER_SOURCE = 'f3fcaab1ab391f3c0de4d05ed954fc0aa21dd1b9'
+HELPER_SOURCE = '274486152fbe5822a4a59da70b9be394665b8c18'
+RESOURCE_RECIPE = 'cmake/aosp/servicemanager.cmake'
+RESOURCE_TARGET_BLOCK = '# Read-only cross-package APK resources use the production broker/rooted APIs.\n# This host fixture has no ART dependency; actual widget inflation remains an ART gate.\nadd_executable(package_resources_broker_test EXCLUDE_FROM_ALL\n  ${CMAKE_SOURCE_DIR}/tests/native/package_resources_broker_test.cc\n  ${CMAKE_SOURCE_DIR}/compat/posix/src/rooted_storage.cc\n  ${CMAKE_SOURCE_DIR}/compat/posix/src/internal.cc)\ntarget_include_directories(package_resources_broker_test PRIVATE ${CMAKE_SOURCE_DIR}/compat/posix/include)\ntarget_compile_options(package_resources_broker_test PRIVATE -Wall -Wextra -Werror -fexceptions\n  -ffunction-sections -fdata-sections)\ntarget_link_options(package_resources_broker_test PRIVATE -Wl,--gc-sections)\ntarget_link_libraries(package_resources_broker_test PRIVATE bcrypt advapi32)\n\n'
+LEGACY_DNS_TARGET_BLOCK = 'add_executable(binder_legacy_name_resolution_test EXCLUDE_FROM_ALL\n  ${CMAKE_SOURCE_DIR}/tests/native/binder_legacy_name_resolution_test.cc\n  ${CMAKE_SOURCE_DIR}/compat/binder/brokered_network.cc\n  ${CMAKE_SOURCE_DIR}/compat/binder/loopback_relay.cc\n  ${CMAKE_SOURCE_DIR}/compat/framework/app_container.cc)\ntarget_compile_options(binder_legacy_name_resolution_test PRIVATE -Wall -Wextra -Werror -fexceptions\n  "SHELL:-idirafter ${_uapi}")\ntarget_link_options(binder_legacy_name_resolution_test PRIVATE -municode)\ntarget_link_libraries(binder_legacy_name_resolution_test PRIVATE bcrypt advapi32 ole32 shell32 uuid ws2_32)\n\n'
+NEW_SOURCE_FILES = {
+    'compat/binder/package_resources_broker.h': '42f288620af33002c4765518e7ef224546d2abbe98da242a34ccc1e944a9fd0c',
+    'tests/native/package_resources_broker_test.cc': '32cdea9d3426f55779f0174d248729645509cd2a0ec45cbacdbc046e131ab321',
+}
 LLVM_ARCHIVE_SHA256 = '5f9c6ed95b2d4bdb2869a488c5fd5857fbdabcf288a0aa3eb1da43f6a08d8ab4'
 # Exact reviewed WFP enumeration/type and user/package-intersection repairs, with kernel controls.
 INTENTIONAL_DELTAS = {
+    'compat/posix/include/gesher/rooted_storage_wire.h': dict(before='5309f6e291185478ed353c4db3a5942f41ef17a4e28697ce272ca7804834c0dd', after='89a79a50cbc615c0d985c35fcca79be18f03813b9a41155382e425302c46daeb'),
     'compat/usb_storage/native_network_policy.cc': dict(before='de210049250381f5d5df289330db73f9bc3d29f616da130f1a377de9296af2ab', after='6560928f18f89b7c9b1475c1cdd5941a08a7aab012d0949ae82addf90a0d7a97'),
     'tests/native/native_network_policy_test.cc': dict(before='1ee1d1752b0b33500819aca76096af7908e7d9344761b1b233a797348cc175a0', after='da9ede2fb553988741b4ac9dce16aaaf2ac258f868cfc5de19ba36df3e9a6fd0'),
 }
@@ -38,6 +47,13 @@ def digest(path):
         while part := stream.read(1024 * 1024):
             result.update(part)
     return result.hexdigest()
+
+
+def extract_resource_target(recipe):
+    start = recipe.find(RESOURCE_TARGET_BLOCK.encode())
+    require(start >= 0 and recipe.count(RESOURCE_TARGET_BLOCK.encode()) == 1,
+            'Expected the exact reviewed production resource target')
+    return recipe[start:start + len(RESOURCE_TARGET_BLOCK.encode())]
 
 
 def source_proof(context):
@@ -68,16 +84,26 @@ def source_proof(context):
         pattern = rf'{command}\((.*?)\)'
         require(re.search(pattern, root_cmake, re.S).group(1) == re.search(pattern, wrapper, re.S).group(1),
                 'Standalone defaults differ from production root')
+    resource_before = committed(old, PRODUCER['checkout'], RESOURCE_RECIPE)
+    resource_after = committed(source, HELPER_SOURCE, RESOURCE_RECIPE)
+    extracted_resource = extract_resource_target(resource_after)
+    require(resource_after.count(LEGACY_DNS_TARGET_BLOCK.encode()) == 1,
+            'Production resource or excluded legacy DNS recipe changed')
+    require(resource_after.replace(RESOURCE_TARGET_BLOCK.encode(), b'', 1)
+            .replace(LEGACY_DNS_TARGET_BLOCK.encode(), b'', 1) == resource_before,
+            'Service-manager recipe differs beyond exact resource and excluded legacy DNS targets')
     pending = []
     source_counts = {}
     for target in BUILD_TARGETS:
-        source_args = re.search(r'add_executable\(' + re.escape(target) + r'\s+(.*?)\)', after.decode(), re.S).group(1).split()
+        target_recipe = resource_after if target == 'package_resources_broker_test' else after
+        source_args = re.search(r'add_executable\(' + re.escape(target) + r'\s+(.*?)\)', target_recipe.decode(), re.S).group(1).split()
         source_args = [entry for entry in source_args if entry != 'EXCLUDE_FROM_ALL']
         source_counts[target] = len(source_args)
         for entry in source_args:
             entry = entry.replace('${CMAKE_CURRENT_LIST_DIR}', str(source / 'compat/usb_storage'))
+            entry = entry.replace('${CMAKE_SOURCE_DIR}', str(source))
             pending.append((source / 'compat/usb_storage' / entry).resolve())
-    require(source_counts == dict(zip(BUILD_TARGETS, (6, 3, 2, 1))), 'Unexpected production target source list')
+    require(source_counts == dict(zip(BUILD_TARGETS, (6, 3, 2, 1, 3))), 'Unexpected production target source list')
     closure = {}
     while pending:
         path = pending.pop()
@@ -85,9 +111,18 @@ def source_proof(context):
         if relative in closure:
             continue
         raw = committed(source, HELPER_SOURCE, relative)
-        prior = committed(old, PRODUCER['checkout'], relative)
+        new_source = NEW_SOURCE_FILES.get(relative)
+        if new_source:
+            require(not git(old, 'ls-tree', '--name-only', PRODUCER['checkout'], '--', relative),
+                    'New resource source unexpectedly existed in retained producer')
+            require(hashlib.sha256(raw).hexdigest() == new_source, 'New resource source differs from reviewed pin')
+            prior = None
+        else:
+            prior = committed(old, PRODUCER['checkout'], relative)
         intentional = INTENTIONAL_DELTAS.get(relative)
-        if intentional:
+        if new_source:
+            pass
+        elif intentional:
             require(hashlib.sha256(prior).hexdigest() == intentional['before']
                     and hashlib.sha256(raw).hexdigest() == intentional['after'],
                     'Intentional production fix differs from its exact reviewed before/after source')
@@ -97,16 +132,22 @@ def source_proof(context):
                     f'Actual source/header differs beyond the excluded fixture declaration: {relative}')
         require(not re.search(rb'^\s*#\s*define\s+GESHER_BINDER_PEER_FIXTURE', raw, re.M),
                 'Fixture macro unexpectedly enabled in helper source')
-        closure[relative] = dict(producer_sha256=hashlib.sha256(prior).hexdigest(),
+        closure[relative] = dict(producer_sha256=hashlib.sha256(prior).hexdigest() if prior is not None else None,
                                 helper_sha256=hashlib.sha256(raw).hexdigest(),
-                                excluded_fixture_declaration=(raw != prior and not intentional),
+                                excluded_fixture_declaration=(prior is not None and raw != prior and not intentional),
+                                proven_absent_from_producer=bool(new_source),
                                 intentional_production_change=bool(intentional))
         for local, public in re.findall(r'^\s*#\s*include\s*(?:"([^"]+)"|<(gesher/[^>]+)>)', raw.decode(), re.M):
             include = (path.parent / local if local else source / 'compat/posix/include' / public).resolve()
             require(include.is_relative_to(source) and include.is_file(), 'Unresolved project header')
             pending.append(include)
-    require(set(INTENTIONAL_DELTAS).issubset(closure), 'Intentional fix omitted from source proof')
-    return dict(intentional_changes=INTENTIONAL_DELTAS, retained_source=PRODUCER['checkout'], helper_source=HELPER_SOURCE, source_header_sha256=closure,
+    require((set(INTENTIONAL_DELTAS) | set(NEW_SOURCE_FILES)).issubset(closure), 'Reviewed fix/new source omitted from proof')
+    return dict(intentional_changes=INTENTIONAL_DELTAS, new_resource_sources=NEW_SOURCE_FILES,
+                resource_recipe=dict(before_sha256=hashlib.sha256(resource_before).hexdigest(),
+                    after_sha256=hashlib.sha256(resource_after).hexdigest(),
+                    extracted_target_sha256=hashlib.sha256(extracted_resource).hexdigest(),
+                    compiled_target_sha256=hashlib.sha256(extracted_resource.replace(b'${CMAKE_SOURCE_DIR}', b'${GESHER_SOURCE}')).hexdigest(),
+                    excluded_legacy_dns_target_sha256=hashlib.sha256(LEGACY_DNS_TARGET_BLOCK.encode()).hexdigest()), retained_source=PRODUCER['checkout'], helper_source=HELPER_SOURCE, source_header_sha256=closure,
                 target_before_sha256=hashlib.sha256(before).hexdigest(), target_after_sha256=hashlib.sha256(after).hexdigest(),
                 test_link_delta='native_network_policy_test: netapi32 for actual disposable-user kernel controls',
                 wrapper_sha256=digest(ROOT / '.github/ci-diagnostics/filesystem-helper/CMakeLists.txt'))
@@ -138,10 +179,14 @@ def main():
     sdk.mkdir()
     subprocess.run(['tar', '-xJf', name, '-C', str(sdk)], check=True)
     compiler_root = sdk / name.removesuffix('.tar.xz')
+    resource_target = ROOT / 'component-resource-target.cmake'
+    resource_recipe = committed(ROOT / 'helper-source', HELPER_SOURCE, RESOURCE_RECIPE)
+    resource_target.write_bytes(extract_resource_target(resource_recipe).replace(b'${CMAKE_SOURCE_DIR}', b'${GESHER_SOURCE}'))
     build = ROOT / 'helper-build'
     subprocess.run(['cmake', '-G', 'Ninja', '-S', '.github/ci-diagnostics/filesystem-helper', '-B', str(build),
                     '-DCMAKE_TOOLCHAIN_FILE=' + str(ROOT / 'helper-source/cmake/toolchain-llvm-mingw.cmake'),
                     '-DGESHER_SOURCE=' + str(ROOT / 'helper-source'),
+                    '-DGESHER_RESOURCE_RECIPE=' + str(resource_target),
                     '-DLLVM_MINGW=' + str(compiler_root), '-DCMAKE_BUILD_TYPE=RelWithDebInfo',
                     '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'], check=True)
     subprocess.run(['cmake', '--build', str(build), '--target', *BUILD_TARGETS, '--verbose'], check=True)
@@ -155,7 +200,7 @@ def main():
         executables[executable.name] = dict(sha256=digest(executable), size=executable.stat().st_size)
     commands = json.loads((build / 'compile_commands.json').read_text())
     commands = [entry for entry in commands if any(target + '.dir' in entry['command'] for target in BUILD_TARGETS)]
-    require(len(commands) == 12, 'Expected twelve actual production source compilations')
+    require(len(commands) == 15, 'Expected fifteen actual production source compilations')
     require(all('GESHER_BINDER_PEER_FIXTURE' not in entry['command'] for entry in commands),
             'Isolated fixture macro must remain absent in actual compilation')
     executable = build / 'gesher-filesystem-host.exe'
