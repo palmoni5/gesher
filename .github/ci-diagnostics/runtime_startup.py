@@ -16,7 +16,7 @@ import sys
 from installer_component import ROOT, UNCHANGED, committed, git, receipts, require
 from filesystem_helper import LLVM_ARCHIVE_SHA256, digest
 
-CURRENT = '78bc3097cb79b4725e0851d35358bd790bb83ec9'
+CURRENT = '5b02b3630fb014569a24ac92d14c71be1927ac3a'
 RETAINED = 'a719ab1241f9032a1fa8da22759923b07c948911'
 RUN = '47016710811'
 WORKFLOW = 'pr644-runtime-startup-diagnostic'

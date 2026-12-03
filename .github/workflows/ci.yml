@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 78bc3097cb79b4725e0851d35358bd790bb83ec9
+          ref: 5b02b3630fb014569a24ac92d14c71be1927ac3a
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -55,7 +55,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 78bc3097cb79b4725e0851d35358bd790bb83ec9
+          ref: 5b02b3630fb014569a24ac92d14c71be1927ac3a
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
