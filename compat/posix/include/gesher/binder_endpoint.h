@@ -110,6 +110,25 @@ class Binding {
   }
 
   bool IsGuest() const { return guest_; }
+  int SystemServerRole() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!required_) return -1;
+    if (!broker_ || WaitForSingleObject(broker_, 0) != WAIT_TIMEOUT) return 0;
+    // Standalone hosts retain their separate permission-dialog entry point;
+    // they never acquire system-server authority through this query.
+    if (standalone_) return -1;
+    if (!system_) return 0;
+    // Startup metadata alone cannot grant authority to a native lowbox child.
+    // The developer supervisor/server use the same unrestricted Windows
+    // principal; installed private servers use their stronger native role.
+    process_identity::Process self, broker;
+    if (!process_identity::ReadLiveProcess(GetCurrentProcess(), &self) ||
+        !process_identity::ReadLiveProcess(broker_, &broker) ||
+        self.principal.restricted || self.principal.container.size != 0 ||
+        self.principal.integrity < SECURITY_MANDATORY_MEDIUM_RID ||
+        !(self.principal == broker.principal)) return 0;
+    return 1;
+  }
   bool IsStandalone() const { return standalone_; }
   bool UsesProtectedAudio() const { return guest_ || system_; }
   bool CanWriteAudioControls() const { return !guest_ || standalone_; }

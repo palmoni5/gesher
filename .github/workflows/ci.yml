@@ -1,4 +1,4 @@
-﻿name: pr644-system-archive-diagnostic
+name: pr644-system-archive-diagnostic
 on:
   workflow_dispatch:
 permissions:
@@ -17,6 +17,19 @@ jobs:
         with:
           persist-credentials: false
       - uses: ilammy/msvc-dev-cmd@v1
+      - name: Native role consumer and actual lowbox forgery controls
+        shell: cmd
+        run: |
+          cl /nologo /std:c11 /W4 /WX tests\native\protected_role_test.c /Fe:protected_role_test.exe
+          if errorlevel 1 exit /b 1
+          protected_role_test.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c11 /W4 /WX /DGESHER_TEST_MISSING_SERVER_QUERY tests\native\protected_role_test.c /Fe:protected_role_missing_test.exe
+          if errorlevel 1 exit /b 1
+          protected_role_missing_test.exe
+          if errorlevel 1 exit /b 1
+          python tools/test_binder_server_role.py --cxx cl
+          if errorlevel 1 exit /b 1
       - name: Exercise production archive assertions under runner and SYSTEM
         shell: cmd
         run: python tools/test_legacy_keystore_archive.py --cxx cl --system
