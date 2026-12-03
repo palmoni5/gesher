@@ -544,7 +544,7 @@ class Session {
     if (identity_) identity_->UnloadProfile(users_stopped);
   }
   DWORD Run(const std::wstring& executable, std::unique_ptr<HostDisk> selected);
-  DWORD ExecuteOperator(const PrivateDeviceRequest& request, HANDLE caller_token, HANDLE caller_process, PrivateDeviceReply* reply);
+  DWORD ExecuteOperator(const PrivateDeviceRequest& request, HANDLE caller_token, HANDLE caller_process, PrivateDeviceReply* reply, const char** operation_stage);
   DWORD LaunchDesktopMedia(const binder::desktop_media_wire::Request& request, HANDLE broker, HANDLE* process);
   HANDLE ready_event() const { return desktop_ready_.get(); }
   bool desktop_ready() const { return desktop_booted_.load(); }
@@ -2543,7 +2543,9 @@ void Session::Serve(Entry& entry) {
   }
   {
     std::lock_guard lock(mutex_);
-    if (TerminateTree(entry, status) != ERROR_SUCCESS || entry.system_server) SetEvent(stop_);
+    const DWORD stopped = TerminateTree(entry, status);
+    if (stopped != ERROR_SUCCESS) RecordStartup(root_ + L"\\logs", "runtime.peer-termination", stopped);
+    if (stopped != ERROR_SUCCESS || entry.system_server) SetEvent(stop_);
     // These are service-side duplicates of the child's pipe writers. Holding
     // them after exit would keep ProcessBuilder readers from ever seeing EOF.
     for (auto& standard : entry.standard) standard.reset();
@@ -2563,14 +2565,8 @@ DWORD Session::TerminateTree(Entry& entry, DWORD code) {
     if (status != ERROR_SUCCESS) result = status;
   }
   registration_->Revoke(entry.registration);
-  const DWORD state = WaitForSingleObject(entry.launch->process(), 0);
-  if (state == WAIT_TIMEOUT) {
-    if (!TerminateProcess(entry.launch->process(), code)) return GetLastError();
-    const DWORD waited = WaitForSingleObject(entry.launch->process(), 5000);
-    if (waited != WAIT_OBJECT_0) return waited == WAIT_TIMEOUT ? ERROR_TIMEOUT : GetLastError();
-  } else if (state != WAIT_OBJECT_0) {
-    return GetLastError();
-  }
+  const DWORD stopped = StopRetainedProcess(entry.launch->process(), code, 5000);
+  if (stopped != ERROR_SUCCESS) return stopped;
   return result;
 }
 
@@ -3022,7 +3018,9 @@ DWORD Session::LaunchDesktopMedia(const binder::desktop_media_wire::Request& req
 } catch (const std::bad_alloc&) { return ERROR_NOT_ENOUGH_MEMORY; }
 
 DWORD Session::ExecuteOperator(const PrivateDeviceRequest& request, HANDLE caller_token,
-    HANDLE caller_process, PrivateDeviceReply* reply) try {
+    HANDLE caller_process, PrivateDeviceReply* reply, const char** operation_stage) try {
+  const auto phase = [operation_stage](const char* name) { if (operation_stage) *operation_stage = name; };
+  phase("operator.arguments");
   if (!reply || !caller_token || !caller_process || !options_.persistent_device ||
       !desktop_booted_.load() || !private_device_wire::Valid(request.operation, request.arguments.size()))
     return ERROR_INVALID_PARAMETER;
@@ -3040,6 +3038,7 @@ DWORD Session::ExecuteOperator(const PrivateDeviceRequest& request, HANDLE calle
   std::wstring operation_id;
   for (BYTE byte : nonce) { operation_id.push_back(digits[byte >> 4]); operation_id.push_back(digits[byte & 15]); }
   const std::wstring work = stage_ + L"\\operator-" + operation_id;
+  phase("operator.work-directory");
   DWORD status = PrivateDirectory(work, identity_->sid());
   if (status != ERROR_SUCCESS) return status;
   // Delete only the bounded inventory this operation creates. Ancestor pins
@@ -3077,8 +3076,10 @@ DWORD Session::ExecuteOperator(const PrivateDeviceRequest& request, HANDLE calle
       }
     }
   } stage_cleanup;
+  phase("operator.pin-work-directory");
   status = stage_cleanup.Pin(work);
   if (status != ERROR_SUCCESS) return status;
+  phase("operator.grant-work-directory");
   if (status == ERROR_SUCCESS) status = container::Grant(work, service_profile_->sid.value, FILE_ALL_ACCESS, true);
   if (status != ERROR_SUCCESS) return status;
   std::vector<Handle> inputs;
@@ -3102,7 +3103,9 @@ DWORD Session::ExecuteOperator(const PrivateDeviceRequest& request, HANDLE calle
       if (!LocalPath(arguments[i])) return ERROR_INVALID_NAME;
       // The caller's token opens the chosen input. No service privilege is used
       // to read an arbitrary path, and the retained source excludes changes.
+      phase("operator.input-impersonation");
       if (!ImpersonateLoggedOnUser(caller_token)) return GetLastError();
+      phase("operator.open-input");
       HANDLE source = CreateFileW(arguments[i].c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
           OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
       DWORD error = source == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
@@ -3115,12 +3118,14 @@ DWORD Session::ExecuteOperator(const PrivateDeviceRequest& request, HANDLE calle
         return ERROR_ACCESS_DENIED;
       const auto leaf = arguments[i].substr(arguments[i].find_last_of(L'\\') + 1);
       const std::wstring slot = work + L"\\" + std::to_wstring(i);
+      phase("operator.input-slot");
       status = PrivateDirectory(slot, identity_->sid());
       if (status == ERROR_SUCCESS) status = stage_cleanup.Pin(slot);
       if (status == ERROR_SUCCESS) status = container::Grant(slot, service_profile_->sid.value, FILE_ALL_ACCESS, true);
       if (status != ERROR_SUCCESS) return status;
       const std::wstring staged = slot + L"\\" + leaf;
       stage_cleanup.files.push_back(staged);
+      phase("operator.stage-input");
       Handle output(CreateFileW(staged.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
           FILE_ATTRIBUTE_NORMAL, nullptr));
       if (output.get() == INVALID_HANDLE_VALUE) return GetLastError();
@@ -3157,6 +3162,7 @@ DWORD Session::ExecuteOperator(const PrivateDeviceRequest& request, HANDLE calle
     arguments.resize(1);
   } else {
     stage_cleanup.files.push_back(work + L"\\result.txt");
+    phase("operator.output-file");
     output.reset(CreateFileW((work + L"\\result.txt").c_str(), GENERIC_READ | GENERIC_WRITE,
         FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (output.get() == INVALID_HANDLE_VALUE) return GetLastError();
@@ -3171,6 +3177,7 @@ DWORD Session::ExecuteOperator(const PrivateDeviceRequest& request, HANDLE calle
     }
   } backup_transaction{output.get(), backup};
   HANDLE stdout_copy = nullptr;
+  phase("operator.stdout-handoff");
   if (!DuplicateHandle(GetCurrentProcess(), output.get(), GetCurrentProcess(), &stdout_copy,
       FILE_WRITE_DATA | SYNCHRONIZE, FALSE, 0)) return GetLastError();
   Handle delivered_stdout(stdout_copy);
@@ -3184,6 +3191,7 @@ DWORD Session::ExecuteOperator(const PrivateDeviceRequest& request, HANDLE calle
     entry->registration = next_id_++;
     entry->package = L"operator"; entry->installation = std::to_wstring(entry->registration);
     entry->profile = service_profile_;
+    phase("operator.logs");
     status = MakeLogs(*entry);
     if (status != ERROR_SUCCESS) return status;
     entry->standard[1] = std::move(delivered_stdout);
@@ -3191,7 +3199,8 @@ DWORD Session::ExecuteOperator(const PrivateDeviceRequest& request, HANDLE calle
         std::to_wstring(static_cast<uint32_t>(request.operation));
     for (const auto& argument : arguments) command += L" " + Quote(argument);
     if (command.size() >= 30000) return ERROR_BUFFER_OVERFLOW;
-    status = StartEntry(std::move(entry), runtime_ + L"\\dalvikvm.exe", command, {}, &operator_entry);
+    phase("operator.create-process");
+    status = StartEntry(std::move(entry), runtime_ + L"\\dalvikvm.exe", command, {}, &operator_entry, operation_stage);
     if (status != ERROR_SUCCESS) return status;
     operator_registration = operator_entry->registration;
     HANDLE raw = nullptr;
@@ -3202,13 +3211,25 @@ DWORD Session::ExecuteOperator(const PrivateDeviceRequest& request, HANDLE calle
   const HANDLE waits[] = {stop_, options_.service_stop, caller_process, process.get()};
   // An explicit launch --wait is owned by the retained operator/client handles;
   // application lifetime has no arbitrary wall-clock deadline.
+  phase("operator.wait-process");
   const DWORD wait = WaitForMultipleObjects(4, waits, FALSE, INFINITE);
   if (wait != WAIT_OBJECT_0 + 3) {
-    if (!TerminateProcess(process.get(), ERROR_CANCELLED) &&
-        WaitForSingleObject(process.get(), 0) != WAIT_OBJECT_0) return GetLastError();
-    if (WaitForSingleObject(process.get(), 5000) != WAIT_OBJECT_0) return ERROR_TIMEOUT;
-    return wait == WAIT_TIMEOUT ? ERROR_TIMEOUT : ERROR_CANCELLED;
+    const DWORD wait_error = wait == WAIT_FAILED ? GetLastError() : ERROR_SUCCESS;
+    phase(wait == WAIT_OBJECT_0 ? "operator.session-stopped" :
+        wait == WAIT_OBJECT_0 + 1 ? "operator.service-stopped" :
+        wait == WAIT_OBJECT_0 + 2 ? "operator.caller-exited" : "operator.wait-failed");
+    if (wait == WAIT_FAILED) {
+      constexpr const char* failed[] = {"operator.wait-session-handle", "operator.wait-service-handle",
+          "operator.wait-caller-handle", "operator.wait-process-handle"};
+      for (size_t i = 0; i < std::size(waits); ++i) {
+        if (WaitForSingleObject(waits[i], 0) == WAIT_FAILED) { phase(failed[i]); break; }
+      }
+    }
+    const DWORD stopped = StopRetainedProcess(process.get(), ERROR_CANCELLED, 5000);
+    if (stopped != ERROR_SUCCESS) { SetEvent(stop_); return stopped; }
+    return wait == WAIT_FAILED ? wait_error : wait == WAIT_TIMEOUT ? ERROR_TIMEOUT : ERROR_CANCELLED;
   }
+  phase("operator.process-result");
   DWORD code = ERROR_PROCESS_ABORTED;
   if (!GetExitCodeProcess(process.get(), &code)) return GetLastError();
   {
@@ -3614,7 +3635,10 @@ class DesktopRealm final : public PrivateDesktopRealm {
     std::shared_lock guard(lifetime_);
     if (!session_ || WaitForSingleObject(stop_.get(), 0) != WAIT_TIMEOUT ||
         WaitForSingleObject(finished_.get(), 0) != WAIT_TIMEOUT) return ERROR_SERVICE_NOT_ACTIVE;
-    return session_->ExecuteOperator(request, token, caller, reply);
+    const char* phase = "operator.begin";
+    const DWORD status = session_->ExecuteOperator(request, token, caller, reply, &phase);
+    if (status != ERROR_SUCCESS) RecordStartup(directory_, phase, status);
+    return status;
   }
   DWORD Stop() override {
     SetEvent(stop_.get());
