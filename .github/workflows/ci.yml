@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e9dc689ccc24108cea91f361371fd108d5b89323
+          ref: 5570ddffeb78520e70299f5f00627ca0cc02c30f
           persist-credentials: false
       - name: Run extracted production UIA contracts at the explicit host COM boundary
         run: python3 tools/test_uia_snapshot_contracts.py --sanitize
@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: e9dc689ccc24108cea91f361371fd108d5b89323
+          ref: 5570ddffeb78520e70299f5f00627ca0cc02c30f
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -65,7 +65,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: e9dc689ccc24108cea91f361371fd108d5b89323
+          ref: 5570ddffeb78520e70299f5f00627ca0cc02c30f
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
