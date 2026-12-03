@@ -25,6 +25,7 @@ OTHER_SOURCE_DELTA = {}
 # qualify native archive progress only, never the current Java or whole runtime.
 RETAINED_JAVA = {'app/java/com/gesher/app/AndroidKeyStore.java': ('9ec9d74e7a371168ee08dff23231fa764f17c6ea7d6e16e7fa6e9d8157916abe', '18fda996d1fcd0e96a26ea142e0e7cb53820a11ddd2d9363e83d543320988653'), 'app/java/com/gesher/server/AccountSecretStore.java': ('4eb46b41f10ed5a24c0996dd2175bb42d07a2412d7a49e02b7c7d8b0bd38fc1f', 'b7c092b1414c6822c7ad0430441bec94f769e738b50a2565a90affcef56e7337'), 'app/java/com/gesher/server/Installer.java': ('6d56c9b7a3095b2f595de15564d1390f008e52e494c85c19d62efd8807fe61af', '275ecf47f88b35958f2652ce5907de83d3499a0f745345406e775600ee5e9699'), 'app/java/com/gesher/server/PrivateDeviceOperator.java': ('aeffa358a8221883f53e2a3c510496d5e5611babcb20bf22610211284f68cd24', '6e47cf7e2b4b73e707d3fbff7604e32d920d58863a753eb29476349bd1b86a7d'), 'app/java/com/gesher/server/SystemServer.java': ('61f856e87e9cc17f7a387b91f94aee98f7a7d4630e7751d7ad50b6b6052a1eee', '3b0b74854efd60db8122c334ed082bce59d692cd2cf870776b118ddf42a4921d')}
 REQUIRED = ('gesher-usb-authority.exe', 'binderd.exe', 'dalvikvm.exe', 'native_network_policy_test.exe',
+            'desktop_filesystem_host_test.exe', 'gesher-filesystem-host.exe',
             'binder_protected_admission_test.exe', 'private_system_view_acl_test.exe',
             'raw_dns_probe.exe', 'raw_dns_transport_test.exe')
 

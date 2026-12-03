@@ -341,11 +341,11 @@ jobs:
         run: |
           python .github/ci-diagnostics/authority_overlay.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Exercise separately attested current filesystem helper and real ancestor-redirection denial
+      - name: Exercise complete-native filesystem helper and real ancestor-redirection denial
         if: ${{ !cancelled() && steps.overlay.outcome == 'success' }}
         shell: pwsh
         run: |
-          & .\runtime-component\desktop_filesystem_host_test.exe "$PWD/runtime-component/gesher-filesystem-host.exe" 2>&1 | Tee-Object -FilePath current-filesystem.log
+          & .\dist\desktop_filesystem_host_test.exe "$PWD/dist/gesher-filesystem-host.exe" 2>&1 | Tee-Object -FilePath current-filesystem.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compile a fresh mixed-runtime diagnostic installer with the actual authority digest
         id: installer
