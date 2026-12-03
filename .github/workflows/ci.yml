@@ -3,6 +3,10 @@ name: pr644-runtime-startup-diagnostic
 on:
   workflow_dispatch:
     inputs:
+      runtime_only:
+        description: Run only current authority and independent original startup observations
+        type: boolean
+        default: false
       uia_only:
         description: Run only original UIA assertions with explicitly pinned suppliers
         type: boolean
@@ -23,7 +27,7 @@ permissions:
 jobs:
   windowing-observations:
     name: pinned windowing observations / windows-2022
-    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.uia_only
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.uia_only && !inputs.runtime_only
     runs-on: windows-2022
     timeout-minutes: 35
     env:
@@ -71,7 +75,7 @@ jobs:
           if-no-files-found: warn
   web3-observations:
     name: mixed UIA observations / ${{ matrix.os }}
-    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.windowing_only
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.windowing_only && !inputs.runtime_only
     strategy:
       fail-fast: false
       matrix:
@@ -116,7 +120,7 @@ jobs:
           if-no-files-found: warn
   native-contracts:
     name: pinned native observations / ${{ matrix.os }}
-    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.windowing_only && !inputs.uia_only
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.windowing_only && !inputs.uia_only && !inputs.runtime_only
     strategy:
       fail-fast: false
       matrix:
@@ -146,13 +150,13 @@ jobs:
           if-no-files-found: warn
   uia-host-contracts:
     name: UIA host boundary / follow-up fixture
-    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.windowing_only && !inputs.uia_only
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.windowing_only && !inputs.uia_only && !inputs.runtime_only
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 954adc2614b8bb609ff4be314da5c8a3eadba239
+          ref: 3ceb92b592f4fd9e375230793b54217d9ff97eee
           persist-credentials: false
       - name: Run extracted production UIA contracts at the explicit host COM boundary
         run: python3 tools/test_uia_snapshot_contracts.py --sanitize
@@ -168,7 +172,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 954adc2614b8bb609ff4be314da5c8a3eadba239
+          ref: 3ceb92b592f4fd9e375230793b54217d9ff97eee
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -201,7 +205,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 954adc2614b8bb609ff4be314da5c8a3eadba239
+          ref: 3ceb92b592f4fd9e375230793b54217d9ff97eee
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -307,7 +311,7 @@ jobs:
       - uses: actions/checkout@v4
         if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
         with:
-          ref: 954adc2614b8bb609ff4be314da5c8a3eadba239
+          ref: 3ceb92b592f4fd9e375230793b54217d9ff97eee
           path: reinstall-fixture
           persist-credentials: false
       - name: Authenticate the exact independently updated reinstall fixture
