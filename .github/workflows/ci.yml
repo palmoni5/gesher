@@ -21,7 +21,8 @@ permissions:
 # GitHub keeps at most one pending run per group, so a burst of merges still
 # collapses to the newest commit.
 concurrency:
-  group: ci-run-${{ github.event_name == 'push' && github.ref_type == 'tag' && 'release-' || '' }}${{ github.event.pull_request.number || github.ref }}
+  # Preserve each candidate's runtime evidence in this one personal-fork branch.
+  group: ci-run-${{ github.event_name == 'push' && github.ref_type == 'tag' && 'release-' || '' }}${{ github.event.pull_request.number || github.ref }}${{ github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation' && github.event_name == 'workflow_dispatch' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: ${{ github.event_name != 'push' && github.ref != 'refs/heads/main' }}
 
 env:

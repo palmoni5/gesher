@@ -46,7 +46,8 @@ permissions:
 # A newer push to a branch supersedes its running framework build.
 concurrency:
   # github.workflow is the caller's ("ci") when ci.yml runs this one.
-  group: ${{ github.workflow }}-framework-${{ github.ref }}
+  # Preserve each candidate's framework producer in this one personal-fork branch.
+  group: ${{ github.workflow }}-framework-${{ github.ref }}${{ github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation' && github.event_name == 'workflow_dispatch' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: true
 
 jobs:
