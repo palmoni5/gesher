@@ -3,6 +3,10 @@ name: pr644-runtime-startup-diagnostic
 on:
   workflow_dispatch:
     inputs:
+      codegen_only:
+        description: Observe only the original complete codegen track with pinned suppliers
+        type: boolean
+        default: false
       runtime_only:
         description: Run only current authority and independent original startup observations
         type: boolean
@@ -25,9 +29,54 @@ permissions:
   actions: read
 
 jobs:
+  codegen-observations:
+    name: pinned codegen observations / ${{ matrix.os }}
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && inputs.codegen_only
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 5213d4a14edd02208596277e0eedffcfde530ae6
+          path: native-observation-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: eaa6d78d36200ee43bdc7248e9289bb4be1acced
+          path: java-observation-source
+          persist-credentials: false
+      - name: Authenticate actual native and explicitly retained Java suppliers
+        shell: pwsh
+        run: python .github/ci-diagnostics/web3_observation.py
+      - name: Observe every original codegen assertion in every original execution mode
+        shell: pwsh
+        run: |
+          Write-Host 'MIXED_CODEGEN_OBSERVATION native=5213d4a14edd02208596277e0eedffcfde530ae6 java=eaa6d78d36200ee43bdc7248e9289bb4be1acced; original complete track 70 only; not full qualification'
+          pwsh -NoProfile -File java-observation-source/tests/windows/run-codegen-observation.ps1 -Dir "$PWD/dist" -Shard native | Tee-Object codegen-observation-results.txt
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pinned-codegen-observations-${{ matrix.os }}
+          path: |
+            web3-observation-context.json
+            web3-observation-owners.json
+            codegen-fixture-observation.json
+            codegen-observation-results.txt
+            ${{ runner.temp }}/gesher-root/**/*.log
+          if-no-files-found: warn
   windowing-observations:
     name: pinned windowing observations / windows-2022
-    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.uia_only && !inputs.runtime_only
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.uia_only && !inputs.runtime_only && !inputs.codegen_only
     runs-on: windows-2022
     timeout-minutes: 35
     env:
@@ -38,7 +87,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: b6a7ac2098b780fb86ed415d8f99380af842798a
+          ref: 5213d4a14edd02208596277e0eedffcfde530ae6
           path: native-observation-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -59,7 +108,7 @@ jobs:
       - name: Observe original complete windowing shard with upload framing evidence
         shell: pwsh
         run: |
-          Write-Host 'MIXED_WINDOWING_OBSERVATION native=b6a7ac2098b780fb86ed415d8f99380af842798a java=eaa6d78d36200ee43bdc7248e9289bb4be1acced; AX mode=basic diagnostic override; not final source qualification'
+          Write-Host 'MIXED_WINDOWING_OBSERVATION native=5213d4a14edd02208596277e0eedffcfde530ae6 java=eaa6d78d36200ee43bdc7248e9289bb4be1acced; AX mode=basic diagnostic override; not final source qualification'
           pwsh -NoProfile -File java-observation-source/tests/windows/run-tests.ps1 -Dir "$PWD/dist" -Shard windowing | Tee-Object windowing-observation-results.txt
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
@@ -75,7 +124,7 @@ jobs:
           if-no-files-found: warn
   web3-observations:
     name: mixed UIA observations / ${{ matrix.os }}
-    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.windowing_only && !inputs.runtime_only
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.windowing_only && !inputs.runtime_only && !inputs.codegen_only
     strategy:
       fail-fast: false
       matrix:
@@ -90,7 +139,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: b6a7ac2098b780fb86ed415d8f99380af842798a
+          ref: 5213d4a14edd02208596277e0eedffcfde530ae6
           path: native-observation-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -120,7 +169,7 @@ jobs:
           if-no-files-found: warn
   native-contracts:
     name: pinned native observations / ${{ matrix.os }}
-    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.windowing_only && !inputs.uia_only && !inputs.runtime_only
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.windowing_only && !inputs.uia_only && !inputs.runtime_only && !inputs.codegen_only
     strategy:
       fail-fast: false
       matrix:
@@ -150,7 +199,7 @@ jobs:
           if-no-files-found: warn
   uia-host-contracts:
     name: UIA host boundary / follow-up fixture
-    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.windowing_only && !inputs.uia_only && !inputs.runtime_only
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.windowing_only && !inputs.uia_only && !inputs.runtime_only && !inputs.codegen_only
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -161,7 +210,7 @@ jobs:
       - name: Run extracted production UIA contracts at the explicit host COM boundary
         run: python3 tools/test_uia_snapshot_contracts.py --sanitize
   build-components:
-    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.windowing_only && !inputs.uia_only
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.windowing_only && !inputs.uia_only && !inputs.codegen_only
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -190,7 +239,7 @@ jobs:
   runtime:
     needs: build-components
     name: runtime / ${{ matrix.os }}
-    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.windowing_only && !inputs.uia_only
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics' && !inputs.windowing_only && !inputs.uia_only && !inputs.codegen_only
     strategy:
       fail-fast: false
       matrix:

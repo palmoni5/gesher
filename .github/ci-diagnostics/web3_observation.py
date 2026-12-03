@@ -17,7 +17,7 @@ JAVA = dict(repo='palmoni5/gesher', repo_id='1478198422', head_repo='1478198422'
 consumer = receipts.context()
 require(consumer['repo'] == 'palmoni5/gesher'
         and consumer['workflow'] == 'pr644-runtime-startup-diagnostic'
-        and os.environ['GITHUB_JOB'] in ('web3-observations', 'windowing-observations'), 'Wrong scoped diagnostic receiver')
+        and os.environ['GITHUB_JOB'] in ('web3-observations', 'windowing-observations', 'codegen-observations'), 'Wrong scoped diagnostic receiver')
 receipts.check_run(consumer)
 native_source, java_source = ROOT/'native-observation-source', ROOT/'java-observation-source'
 for source, context in ((native_source, NATIVE), (java_source, JAVA)):
@@ -83,6 +83,24 @@ require(driver.count(old) == 1, 'Driver source label changed')
 driver = driver.replace(old, 'MIXED_UIA_OBSERVATION native-source='+NATIVE['checkout']+' java-source='+JAVA['checkout']+' consumer-source=$env:GITHUB_SHA')
 if os.environ['GITHUB_JOB'] == 'web3-observations':
     (java_source/'tests/windows/run-web3-observation.ps1').write_text(driver, encoding='utf-8')
+elif os.environ['GITHUB_JOB'] == 'codegen-observations':
+    name = 'tests/windows/run-tests.ps1'
+    before = committed(java_source, JAVA['checkout'], name)
+    for path in (name, 'tests/windows/tracks/70-codegen.ps1'):
+        require(committed(java_source, JAVA['checkout'], path) == committed(native_source, NATIVE['checkout'], path),
+                'Original codegen driver differs: '+path)
+    require(git(java_source, 'ls-tree', '-r', JAVA['checkout'], '--', 'tests/windows/helpers')
+            == git(native_source, 'ls-tree', '-r', NATIVE['checkout'], '--', 'tests/windows/helpers'),
+            'Original shard helper definitions differ')
+    marker = b'foreach ($shardTrack in $testTracks) {'
+    require(before.count(marker) == 1, 'Original shard iteration changed')
+    selection = b"$testTracks = @($testTracks | Where-Object Name -ceq '70-codegen.ps1')\nif ($testTracks.Count -ne 1) { throw 'Expected exactly the original complete codegen track' }\n"
+    after = before.replace(marker, selection+marker)
+    (java_source/'tests/windows/run-codegen-observation.ps1').write_bytes(after)
+    (ROOT/'codegen-fixture-observation.json').write_text(json.dumps(dict(
+        source=JAVA, native_source=NATIVE, driver_sha256=[hashlib.sha256(raw).hexdigest() for raw in (before,after)],
+        track_sha256=hashlib.sha256(committed(java_source,JAVA['checkout'],'tests/windows/tracks/70-codegen.ps1')).hexdigest(),
+        scope='Only track selection narrowed to complete original70; every assertion, mode and deadline unchanged; mixed observation'),indent=2)+'\n')
 else:
     fixture_revision = '5f3903effcae6ba774086cff65b6b54d3ecd1968'
     fixture_source = ROOT/'windowing-fixture-source'
@@ -119,4 +137,5 @@ receipts.check_run(consumer); receipts.check_checkout(consumer)
     retained_java_source_delta={name: [hashlib.sha256(committed(source,context['checkout'],name)).hexdigest()
         for source,context in ((java_source,JAVA),(native_source,NATIVE))] for name in changed},
     driver_change=('Only the final source label discloses the two actual producers' if os.environ['GITHUB_JOB'] == 'web3-observations'
+        else 'Complete original70 only, selection disclosed in codegen-fixture-observation.json' if os.environ['GITHUB_JOB'] == 'codegen-observations'
         else 'Original windowing driver; two diagnostic fixture overlays disclosed in windowing-fixture-observation.json')), indent=2)+'\n')
