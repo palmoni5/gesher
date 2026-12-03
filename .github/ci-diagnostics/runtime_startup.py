@@ -17,13 +17,13 @@ from installer_component import ROOT, UNCHANGED, committed, git, receipts, requi
 from filesystem_helper import LLVM_ARCHIVE_SHA256, digest
 import github_jobs as jobs_api
 
-CURRENT = '41b3174502b40022c96ce5e951dd1b9098e5f39f'
+CURRENT = 'a2cee07cfd82c6fa617ad9b14d0f40323c0bd2e7'
 RETAINED = 'a719ab1241f9032a1fa8da22759923b07c948911'
 RUN = '47016710811'
 WORKFLOW = 'pr644-runtime-startup-diagnostic'
 ARTIFACT = 'pr644-current-runtime-components'
 TARGETS = ('gesher-usb-authority', 'binder_protected_admission_test', 'private_system_view_acl_test',
-           'raw_dns_probe', 'raw_dns_transport_test', 'gesher-filesystem-host', 'desktop_filesystem_host_test')
+           'raw_dns_probe', 'raw_dns_transport_test', 'gesher-filesystem-host', 'desktop_filesystem_host_test', 'binderd')
 ATTEMPTS = {'windows-x64': 1, 'graphics': 1, 'angle': 1, 'arm64': 1,
             'framework': 2, 'boot-image': 2, 'media': 2, 'filesystem-tools': 2}
 RECIPE = 'cmake/aosp/servicemanager.cmake'
@@ -63,6 +63,12 @@ def binder_recipe():
     raw = committed(SOURCE, CURRENT, RECIPE)
     start = raw.index(b'add_executable(binder_protected_admission_test EXCLUDE_FROM_ALL\n')
     end = raw.index(b'\n\nadd_executable(', start)
+    return raw[start:end] + b'\n'
+
+def broker_recipe():
+    raw = committed(SOURCE, CURRENT, RECIPE)
+    start = raw.index(b'add_executable(binderd ')
+    end = raw.index(b'\n\nadd_executable(binder_protected_admission_test', start)
     return raw[start:end] + b'\n'
 
 
@@ -107,7 +113,7 @@ def source_proof(checkout):
     source_lists = {}
     for target, raw in ((TARGETS[0], authority), (TARGETS[1], recipe), (TARGETS[2], authority),
                         (TARGETS[3], dns[TARGETS[3]]), (TARGETS[4], dns[TARGETS[4]]),
-                        (TARGETS[5], authority), (TARGETS[6], filesystem_recipe())):
+                        (TARGETS[5], authority), (TARGETS[6], filesystem_recipe()), (TARGETS[7], broker_recipe())):
         args = re.search(rb'add_executable\(' + target.encode() + rb'\s+(.*?)\)', raw, re.S).group(1).decode().split()
         paths = []
         for entry in args:
@@ -116,7 +122,7 @@ def source_proof(checkout):
             entry = entry.replace('${CMAKE_SOURCE_DIR}', str(SOURCE)).replace('${CMAKE_CURRENT_LIST_DIR}', str(SOURCE / 'compat/usb_storage'))
             paths.append((SOURCE / 'compat/usb_storage' / entry).resolve())
         source_lists[target] = paths
-    require(tuple(map(len, source_lists.values())) == (27, 9, 3, 1, 1, 6, 1), 'Production source lists changed')
+    require(tuple(map(len, source_lists.values())) == (27, 9, 3, 1, 1, 6, 1, 12), 'Production source lists changed')
     pending = [path for paths in source_lists.values() for path in paths]
     pending += [SOURCE / 'compat/usb_storage/protected_runtime.manifest']
     closure = {}
@@ -141,6 +147,7 @@ def source_proof(checkout):
     return dict(source=CURRENT, target_sources={name: [path.relative_to(SOURCE).as_posix() for path in paths]
                 for name, paths in source_lists.items()}, source_header_sha256=closure,
                 binder_recipe_sha256=hashlib.sha256(recipe).hexdigest(), wrapper_sha256=hashlib.sha256(wrapper).hexdigest(),
+                broker_recipe_sha256=hashlib.sha256(broker_recipe()).hexdigest(),
                 dns_recipe_sha256={name:hashlib.sha256(raw).hexdigest() for name,raw in dns.items()},
                 raw_dns_pe_guard_sha256=hashlib.sha256(guard).hexdigest(),
                 inactive_media_include_blocks_sha256=[hashlib.sha256(block).hexdigest() for block in inactive],
@@ -175,7 +182,7 @@ def build(context):
     require(git(bionic, 'rev-parse', 'android-16.0.0_r4^{commit}').decode().strip() == aosp_revision
             and not git(bionic, 'status', '--porcelain'), 'Modified or unpinned bionic headers')
     generated = ROOT / 'diagnostic-binder-target.cmake'
-    generated.write_bytes((binder_recipe() + b'\n' + b'\n'.join(dns_recipes().values()) + b'\n' + filesystem_recipe()).replace(
+    generated.write_bytes((broker_recipe() + b'\n' + binder_recipe() + b'\n' + b'\n'.join(dns_recipes().values()) + b'\n' + filesystem_recipe()).replace(
         b'${CMAKE_SOURCE_DIR}', b'${GESHER_SOURCE}'))
     output = ROOT / 'diagnostic-build'
     subprocess.run(['cmake', '-G', 'Ninja', '-S', str(ROOT / '.github/ci-diagnostics/runtime-build'), '-B', str(output),
@@ -186,8 +193,8 @@ def build(context):
     subprocess.run(['cmake', '--build', str(output), '--target', *TARGETS, '--verbose'], check=True)
     commands = [entry for entry in json.loads((output / 'compile_commands.json').read_text())
                 if any(target + '.dir' in entry['command'] for target in TARGETS)]
-    require(len([entry for entry in commands if Path(entry['file']).suffix != '.rc']) == 47 and len(commands) == 48,
-            'Expected 26 authority C++ +9 admission +3 source-ACL +2 raw-DNS +7 filesystem compilations, plus one RC')
+    require(len([entry for entry in commands if Path(entry['file']).suffix != '.rc']) == 59 and len(commands) == 60,
+            'Expected 26 authority C++ +9 admission +3 source-ACL +2 raw-DNS +7 filesystem +12 broker compilations, plus one RC')
     for target in TARGETS:
         actual = sorted(str(Path(entry['file']).resolve()) for entry in commands if target + '.dir' in entry['command'])
         expected = sorted(str((SOURCE / path).resolve()) for path in proof['target_sources'][target])
@@ -208,7 +215,7 @@ def build(context):
         require(file.is_file(), 'Missing actual component output')
         shutil.copy2(file, supplier / file.name)
         executables[file.name] = dict(sha256=digest(file), size=file.stat().st_size)
-    save('runtime-component/provenance.json', dict(scope='Current authority, standalone admission, NTFS source-ACL and raw-DNS fixtures only; no complete current runtime',
+    save('runtime-component/provenance.json', dict(scope='Current authority and native Binder broker, standalone admission, NTFS source-ACL and raw-DNS fixtures only; no complete current runtime',
         consumer=context, proof=proof, compiler_asset={key: asset[key] for key in ('id', 'name', 'digest', 'size')},
         bionic=dict(tag='android-16.0.0_r4', revision=aosp_revision), compile_commands=commands, executables=executables,
         raw_dns_probe_imports=dict(text=probe_imports, sha256=hashlib.sha256(probe_imports.encode()).hexdigest())))
