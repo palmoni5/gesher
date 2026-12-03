@@ -17,7 +17,7 @@ JAVA = dict(repo='palmoni5/gesher', repo_id='1478198422', head_repo='1478198422'
 consumer = receipts.context()
 require(consumer['repo'] == 'palmoni5/gesher'
         and consumer['workflow'] == 'pr644-runtime-startup-diagnostic'
-        and os.environ['GITHUB_JOB'] == 'web3-observations', 'Wrong scoped diagnostic receiver')
+        and os.environ['GITHUB_JOB'] in ('web3-observations', 'windowing-observations'), 'Wrong scoped diagnostic receiver')
 receipts.check_run(consumer)
 native_source, java_source = ROOT/'native-observation-source', ROOT/'java-observation-source'
 for source, context in ((native_source, NATIVE), (java_source, JAVA)):
@@ -81,11 +81,31 @@ driver = committed(java_source, JAVA['checkout'], 'tests/windows/run-web3-query-
 old = 'ACTUAL_WEB3_QUERY_COMPONENT source=$env:GITHUB_SHA'
 require(driver.count(old) == 1, 'Driver source label changed')
 driver = driver.replace(old, 'MIXED_UIA_OBSERVATION native-source='+NATIVE['checkout']+' java-source='+JAVA['checkout']+' consumer-source=$env:GITHUB_SHA')
-(java_source/'tests/windows/run-web3-observation.ps1').write_text(driver, encoding='utf-8')
+if os.environ['GITHUB_JOB'] == 'web3-observations':
+    (java_source/'tests/windows/run-web3-observation.ps1').write_text(driver, encoding='utf-8')
+else:
+    fixture_revision = '5f3903effcae6ba774086cff65b6b54d3ecd1968'
+    fixture_source = ROOT/'windowing-fixture-source'
+    expected = git(ROOT, 'rev-parse', fixture_revision).decode().strip()
+    require(git(fixture_source, 'rev-parse', 'HEAD').decode().strip() == expected
+            and not git(fixture_source, 'status', '--porcelain', '--untracked-files=no'), 'Modified fixture checkout')
+    # Preserve the complete original windowing shard and all of its assertions.
+    # Only these two reviewed, separately pinned evidence additions are overlaid.
+    fixture_deltas = {}
+    for name in ('tests/windows/webview/TestServer.ps1', 'tests/windows/app-window-lifetime.ps1'):
+        before = committed(java_source, JAVA['checkout'], name)
+        require(before == committed(native_source, NATIVE['checkout'], name), 'Producer windowing fixture differs')
+        after = committed(fixture_source, expected, name)
+        fixture_deltas[name] = [hashlib.sha256(raw).hexdigest() for raw in (before, after)]
+        (java_source/name).write_bytes(after)
+    (ROOT/'windowing-fixture-observation.json').write_text(json.dumps(dict(
+        source=expected, changed=fixture_deltas,
+        scope='HTTP upload framing and native menu diagnostics only; original shard/assertions/deadlines unchanged'), indent=2)+'\n')
 receipts.check_run(consumer); receipts.check_checkout(consumer)
 (ROOT/'web3-observation-context.json').write_text(json.dumps(dict(
-    scope='Mixed UIA observations only; original assertions/deadlines unchanged; not full qualification',
+    scope='Mixed native/Java observations only; original assertions/deadlines unchanged; not full qualification',
     consumer=consumer, native=NATIVE, retained_java=JAVA, suppliers=selected,
     retained_java_source_delta={name: [hashlib.sha256(committed(source,context['checkout'],name)).hexdigest()
         for source,context in ((java_source,JAVA),(native_source,NATIVE))] for name in changed},
-    driver_change='Only the final source label discloses the two actual producers'), indent=2)+'\n')
+    driver_change=('Only the final source label discloses the two actual producers' if os.environ['GITHUB_JOB'] == 'web3-observations'
+        else 'Original windowing driver; two diagnostic fixture overlays disclosed in windowing-fixture-observation.json')), indent=2)+'\n')

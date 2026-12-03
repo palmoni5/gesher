@@ -8,6 +8,52 @@ permissions:
   actions: read
 
 jobs:
+  windowing-observations:
+    name: pinned windowing observations / windows-2022
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics'
+    runs-on: windows-2022
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ce33eb1e4d17269b1de2e5613c2cb85e5d056a9b
+          path: native-observation-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: eaa6d78d36200ee43bdc7248e9289bb4be1acced
+          path: java-observation-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 5f3903effcae6ba774086cff65b6b54d3ecd1968
+          path: windowing-fixture-source
+          persist-credentials: false
+      - name: Authenticate explicitly owned suppliers and diagnostic fixture additions
+        shell: pwsh
+        run: python .github/ci-diagnostics/web3_observation.py
+      - name: Observe original complete windowing shard with upload framing evidence
+        shell: pwsh
+        run: |
+          Write-Host 'MIXED_WINDOWING_OBSERVATION native=ce33eb1e4d17269b1de2e5613c2cb85e5d056a9b java=eaa6d78d36200ee43bdc7248e9289bb4be1acced; not final source qualification'
+          pwsh -NoProfile -File java-observation-source/tests/windows/run-tests.ps1 -Dir "$PWD/dist" -Shard windowing | Tee-Object windowing-observation-results.txt
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pinned-windowing-observations-windows-2022
+          path: |
+            web3-observation-context.json
+            web3-observation-owners.json
+            windowing-fixture-observation.json
+            windowing-observation-results.txt
+            ${{ runner.temp }}/gesher-root/**/*.log
+          if-no-files-found: warn
   web3-observations:
     name: mixed UIA observations / ${{ matrix.os }}
     if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics'
