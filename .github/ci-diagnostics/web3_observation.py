@@ -98,9 +98,20 @@ else:
         after = committed(fixture_source, expected, name)
         fixture_deltas[name] = [hashlib.sha256(raw).hexdigest() for raw in (before, after)]
         (java_source/name).write_bytes(after)
+    mode = os.environ.get('DIAGNOSTIC_AX_MODE', '')
+    require(mode in ('', 'basic'), 'Unexpected diagnostic AX configuration')
+    if mode:
+        name = 'tests/windows/webview/Features.ps1'
+        before = committed(java_source, JAVA['checkout'], name)
+        require(before == committed(native_source, NATIVE['checkout'], name), 'Producer feature driver differs')
+        original = b"$psi.Environment['GESHER_WEBVIEW_ARGS'] = '--use-fake-device-for-media-stream'"
+        require(before.count(original) == 1, 'Original browser configuration changed')
+        after = before.replace(original, original[:-1] + b" --force-renderer-accessibility=basic'")
+        (java_source/name).write_bytes(after)
+        fixture_deltas[name] = [hashlib.sha256(raw).hexdigest() for raw in (before, after)]
     (ROOT/'windowing-fixture-observation.json').write_text(json.dumps(dict(
-        source=expected, changed=fixture_deltas,
-        scope='HTTP upload framing and native menu diagnostics only; original shard/assertions/deadlines unchanged'), indent=2)+'\n')
+        source=expected, changed=fixture_deltas, diagnostic_ax_mode=mode,
+        scope='HTTP/menu evidence and explicit AX browser configuration; original shard/assertions/deadlines unchanged'), indent=2)+'\n')
 receipts.check_run(consumer); receipts.check_checkout(consumer)
 (ROOT/'web3-observation-context.json').write_text(json.dumps(dict(
     scope='Mixed native/Java observations only; original assertions/deadlines unchanged; not full qualification',
