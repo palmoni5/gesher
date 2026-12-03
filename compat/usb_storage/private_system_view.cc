@@ -105,7 +105,9 @@ void CaDirectory(const std::wstring& path, PSID private_sid, PSID server_sid, PS
   *result=std::move(pin);
 }
 void BoundGenerations(const std::wstring& path) {
-  Owned directory; directory.file=CreateFileW(path.c_str(),FILE_LIST_DIRECTORY,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+  // A caller may retain a DELETE-access pin. This read-only opener must share
+  // that access; the pin's own sharing still excludes deletion and renaming.
+  Owned directory; directory.file=CreateFileW(path.c_str(),FILE_LIST_DIRECTORY,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
   Need(directory.file!=INVALID_HANDLE_VALUE,GetLastError()); std::array<BYTE,4096> buffer{}; bool restart=true; unsigned count=0;
   for (;;) {
     if (!GetFileInformationByHandleEx(directory.file,restart?FileIdBothDirectoryRestartInfo:FileIdBothDirectoryInfo,buffer.data(),static_cast<DWORD>(buffer.size()))) { Need(GetLastError()==ERROR_NO_MORE_FILES,GetLastError()); break; }
@@ -136,7 +138,7 @@ DWORD PreparePrivateSystemView(const std::wstring& runtime, const std::wstring& 
   step("data.private-system-view.source-identity-hash");Check(private_assets::Hash(pins->source,true,&identity));
   step("data.private-system-view.source-content-hash");Check(private_assets::Hash(pins->source,false,&content));
   const auto parent=realm+L"\\system-views";
-  step("data.private-system-view.parent-directory");Check(private_assets::Directory(parent,private_sid,server_sid,&pins->parent));
+  step("data.private-system-view.parent-directory");Check(private_assets::Directory(parent,private_sid,server_sid,&pins->parent,startup_stage));
   const auto name=Hex(identity),target=parent+L"\\system-"+name,stage=parent+L"\\building-"+name;
   step("data.private-system-view.target-existence");const DWORD existing=GetFileAttributesW(target.c_str());
   if(existing==INVALID_FILE_ATTRIBUTES) {
