@@ -30,6 +30,11 @@ EXCEPTIONS = {
 }
 
 
+# Explicit personal-fork deviation: retain this one validation branch's ccache.
+# Canonical cache policy stays main-only; every field here is part of the guard.
+FORK_RUNTIME_CACHE_STEP = {'name': 'Retain compiler objects for this fork validation branch', 'if': "${{ always() && !cancelled() && github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation' && runner.environment == 'github-hosted' }}", 'uses': 'actions/cache/save@v4', 'with': {'path': '~/.cache/ccache', 'key': 'ccache-runtime-${{ github.sha }}'}}
+
+
 def expression(text):
     """Compare expressions independent of ${{ }} wrapping and spacing."""
     text = str(text or '').strip()
@@ -81,6 +86,10 @@ def violations(files):
         for step in all_steps:
             what, value, condition = kind(step), key(step), expression(step.get('if'))
             label = f'{name}: {step.get("name") or step.get("uses")}'
+            if name == '.github/workflows/ci.yml' and step.get('name') == FORK_RUNTIME_CACHE_STEP['name']:
+                if step != FORK_RUNTIME_CACHE_STEP:
+                    found.append(f'{label}: fork runtime cache differs from its exact reviewed step')
+                continue
             if what == 'local-save':
                 if local is None:
                     found.append(f'{label}: local-build-cache action is not available to check')
@@ -131,6 +140,25 @@ class CachePolicyTest(unittest.TestCase):
         for required in ('.github/actions/setup-build/action.yml', '.github/workflows/ci.yml'):
             self.assertIn(required, files)
         self.assertEqual(violations(files), [])
+
+    def test_exact_fork_runtime_cache_exception_rejects_changed_guards_or_storage(self):
+        name = '.github/workflows/ci.yml'
+        self.assertEqual(violations(workflow(FORK_RUNTIME_CACHE_STEP, name=name)), [])
+        self.assertTrue(violations(workflow(FORK_RUNTIME_CACHE_STEP, name='another-workflow.yml')))
+        for guard in ('always()', '!cancelled()', "github.repository == 'palmoni5/gesher'",
+                      "github.ref == 'refs/heads/codex/ci-pr644-final-validation'",
+                      "runner.environment == 'github-hosted'"):
+            altered = dict(FORK_RUNTIME_CACHE_STEP)
+            altered['if'] = altered['if'].replace(guard, 'true', 1)
+            with self.subTest(missing_guard=guard):
+                self.assertTrue(violations(workflow(altered, name=name)))
+        for field, value in (('key', 'unrelated-fixed-key'), ('path', 'out')):
+            altered = dict(FORK_RUNTIME_CACHE_STEP)
+            altered['with'] = dict(altered['with'], **{field: value})
+            with self.subTest(changed_field=field):
+                self.assertTrue(violations(workflow(altered, name=name)))
+        altered = dict(FORK_RUNTIME_CACHE_STEP, uses='actions/cache/save@v3')
+        self.assertTrue(violations(workflow(altered, name=name)))
 
     def test_compliant_pair_and_ungoverned_keys(self):
         self.assertEqual(violations(workflow(cache(condition=MAIN),

@@ -1496,6 +1496,13 @@ jobs:
           ninja -C out arm64_numeric_return_host arm64_numeric_fenv_test
           ninja -C out font_environment_test
 
+      - name: Retain compiler objects for this fork validation branch
+        if: ${{ always() && !cancelled() && github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-final-validation' && runner.environment == 'github-hosted' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-runtime-${{ github.sha }}
+
       - name: Verify cancellation repair in actual production links
         if: env.GESHER_HOST_PTHREAD_SELECTION == 'publisher-cancel'
         run: python3 tools/toolchain/prepare_pthread_cancel.py links --receipt "$GESHER_PTHREAD_CANCEL_RECEIPT"
