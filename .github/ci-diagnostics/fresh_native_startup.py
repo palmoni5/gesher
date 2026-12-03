@@ -24,6 +24,16 @@ FORK_ONLY = {
     'tools/ci/test_cache_policy.py': '2f0c7d15572f385cc1cbab93ad3581bbcfb2fa1bd37689afd7d5f964ef1a51b5',
 }
 NATIVE = ROOT / 'retained-suppliers/windows_x64'
+# This diagnostic intentionally retains the old Java provider/server. It can
+# qualify native archive progress only, never the current Java or whole runtime.
+RETAINED_JAVA = {
+    'app/java/com/gesher/app/AndroidKeyStore.java': (
+        '9ec9d74e7a371168ee08dff23231fa764f17c6ea7d6e16e7fa6e9d8157916abe',
+        '18fda996d1fcd0e96a26ea142e0e7cb53820a11ddd2d9363e83d543320988653'),
+    'app/java/com/gesher/server/SystemServer.java': (
+        '61f856e87e9cc17f7a387b91f94aee98f7a7d4630e7751d7ad50b6b6052a1eee',
+        '3b0b74854efd60db8122c334ed082bce59d692cd2cf870776b118ddf42a4921d'),
+}
 REQUIRED = ('gesher-usb-authority.exe', 'binderd.exe', 'dalvikvm.exe', 'native_network_policy_test.exe',
             'binder_protected_admission_test.exe', 'private_system_view_acl_test.exe',
             'raw_dns_probe.exe', 'raw_dns_transport_test.exe')
@@ -77,7 +87,15 @@ def stage_current(context):
     retained_roots = ('app', 'aosp.lock')
     for prefix in retained_roots:
         select = lambda entries: {name: value for name, value in entries.items() if name == prefix or name.startswith(prefix + '/')}
-        require(select(source_tree) and select(source_tree) == select(old_tree), 'Retained source changed: ' + prefix)
+        current, retained = select(source_tree), select(old_tree)
+        differences = {name for name in current.keys() | retained.keys() if current.get(name) != retained.get(name)}
+        expected = set(RETAINED_JAVA) if prefix == 'app' else set()
+        require(current and differences == expected, 'Unexpected retained source difference: ' + prefix)
+        for name in differences:
+            old_hash, current_hash = RETAINED_JAVA[name]
+            require(hashlib.sha256(committed(OLD, RETAINED, name)).hexdigest() == old_hash
+                    and hashlib.sha256(committed(SOURCE, CURRENT, name)).hexdigest() == current_hash,
+                    'Retained Java delta changed: ' + name)
     for path in old.UNCHANGED:
         require(committed(checkout, FRESH['checkout'], path) == committed(OLD, RETAINED, path),
                 'Fresh producer acceptance policy changed: ' + path)
@@ -93,7 +111,8 @@ def stage_current(context):
         scope='Entire fresh native supplier; retained Java/boot are not current runtime qualification',
         consumer=context, native_context=FRESH, native_supplier=identity, native_files=inventory,
         installer_source=CURRENT, fork_only_sha256=FORK_ONLY,
-        unchanged_retained_source_roots=list(retained_roots),
+        unchanged_retained_source_roots=['aosp.lock'],
+        retained_java_differences=RETAINED_JAVA,
         framework_build_recipe_changed=source_tree.get('tools/framework/build.py') != old_tree.get('tools/framework/build.py')))
 
 
