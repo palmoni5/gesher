@@ -1,22 +1,17 @@
-name: pr644-installer-component
+﻿name: pr644-runtime-startup-diagnostic
 
 on:
   workflow_dispatch:
-    inputs:
-      security_only:
-        description: Run the real helper supplier and both Windows security fixtures without installer assembly
-        type: boolean
-        default: false
 
 permissions:
   contents: read
   actions: read
 
 jobs:
-  filesystem-helper:
-    if: github.repository == 'palmoni5/gesher' && startsWith(github.ref, 'refs/heads/codex/ci-pr644-')
+  build-components:
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -25,28 +20,32 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          repository: palmoni5/gesher
-          ref: 2e1b0d8644aee01c5222ded5be8637f6c099b5c3
-          path: producer-source
+          ref: 78bc3097cb79b4725e0851d35358bd790bb83ec9
+          path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          repository: palmoni5/gesher
-          ref: 5c1d1ccc59551dac4c5fc512565ffcefb4414205
-          path: helper-source
+          ref: a719ab1241f9032a1fa8da22759923b07c948911
+          path: producer-source
           persist-credentials: false
-      - name: Build the real helper and four security fixtures with verified compiler archive
-        run: python3 .github/ci-diagnostics/filesystem_helper.py
-      - uses: actions/upload-artifact@v4
+      - name: Build the exact current authority and standalone admission fixture
+        run: python3 .github/ci-diagnostics/runtime_startup.py build
+      - name: Upload current component supplier
+        uses: actions/upload-artifact@v4
         with:
-          name: pr644-filesystem-helper-component
-          path: helper-supplier/
+          name: pr644-current-runtime-components
+          path: runtime-component/
           if-no-files-found: error
 
-  installer-component:
-    needs: filesystem-helper
-    if: github.repository == 'palmoni5/gesher' && startsWith(github.ref, 'refs/heads/codex/ci-pr644-') && !inputs.security_only
-    runs-on: windows-2022
+  runtime:
+    name: runtime / ${{ matrix.os }}
+    needs: build-components
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
       GH_TOKEN: ${{ github.token }}
@@ -54,166 +53,71 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-
-      - name: Check out the exact retained producer separately
-        uses: actions/checkout@v4
-        with:
-          repository: palmoni5/gesher
-          ref: 2e1b0d8644aee01c5222ded5be8637f6c099b5c3
-          path: producer-source
-          persist-credentials: false
-
       - uses: actions/checkout@v4
         with:
-          repository: palmoni5/gesher
-          ref: 5c1d1ccc59551dac4c5fc512565ffcefb4414205
-          path: helper-source
+          ref: 78bc3097cb79b4725e0851d35358bd790bb83ec9
+          path: diagnostic-source
           persist-credentials: false
-
-      - name: Verify retained successful producers and every downloaded archive
+      - uses: actions/checkout@v4
+        with:
+          ref: a719ab1241f9032a1fa8da22759923b07c948911
+          path: producer-source
+          persist-credentials: false
+      - name: Authenticate current component and each original retained runtime supplier
+        id: stage
         shell: pwsh
         run: |
-          python tools/ci/wait_for_job.py --job filesystem-helper --timeout 180 --interval 5
+          python tools/ci/wait_for_job.py --job build-components --timeout 180 --interval 5
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python .github/ci-diagnostics/installer_component.py
+          python .github/ci-diagnostics/runtime_startup.py stage
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Run all four real security fixtures outside the packaged runtime
+      - name: Exercise actual native admission with selected child stderr
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         shell: pwsh
         run: |
-          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-          $principal = [Security.Principal.WindowsPrincipal]::new($identity)
-          if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-            throw 'Actual WFP fixture requires the elevated Windows runner token'
-          }
-          "Actual security fixture identity: $($identity.Name), elevated Administrator token"
-          $failures = [Collections.Generic.List[string]]::new()
-          foreach ($test in 'native_network_policy_test', 'compiler_admission_test', 'private_data_migration_test', 'package_resources_broker_test') {
-            try {
-              & ".\component-helper\$test.exe"
-              if ($LASTEXITCODE -ne 0) { $failures.Add("$test exit $LASTEXITCODE") }
-            } catch { $failures.Add("${test}: $_") }
-          }
-          if ($failures.Count -ne 0) { throw ('Actual security fixtures failed: ' + ($failures -join '; ')) }
-
-      - name: Assemble in the production package job's exact owner order
+          & .\runtime-component\binder_protected_admission_test.exe 2>&1 | Tee-Object -FilePath native-admission.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Assemble retained bytes and explicitly replace only the authority component
+        id: assemble
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         shell: pwsh
         run: |
           foreach ($owner in 'windows_x64', 'framework', 'graphics', 'angle', 'arm64', 'boot_image', 'media') {
-            python tools/surface/assemble-artifacts.py --source "component-suppliers/artifacts/$owner" --destination dist --ledger ci-owners.json --owner $owner
+            python tools/surface/assemble-artifacts.py --source "retained-suppliers/$owner" --destination dist --ledger retained-owners.json --owner $owner
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-
-      - name: Verify the complete mandatory inventory and add only the real missing helper
-        shell: pwsh
-        run: |
-          python .github/ci-diagnostics/runtime_inventory.py
+          python .github/ci-diagnostics/runtime_startup.py overlay
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Compile both real installers and portable ZIP (component scope only)
+      - name: Compile a fresh mixed-runtime diagnostic installer with the actual authority digest
+        id: installer
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
         shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          $hebrew = Join-Path (Split-Path $iscc) 'Languages\Hebrew.isl'
-          if (-not (Test-Path $iscc) -or -not (Test-Path $hebrew)) { choco upgrade innosetup --no-progress -y | Out-Null }
-          $version = python .github/ci-diagnostics/catalog_version.py
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y | Out-Null }
+          & $iscc /Qp "/DBuildDir=$PWD\dist" /DAppVersion=0.0.0 "/DFilesystemToolsDir=$PWD\retained-suppliers\filesystem_tools\filesystem-tools" "/O$PWD\diagnostic-installer" diagnostic-source\tools\package\gesher-usb-broker.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $iscc /Qp "/DBuildDir=$PWD\dist" "/DAppVersion=$version" "/DFilesystemToolsDir=$PWD\component-suppliers\artifacts\filesystem_tools\filesystem-tools" "/O$PWD\usb-authority-installer" tools\package\gesher-usb-broker.iss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item -LiteralPath "usb-authority-installer\gesher-usb-broker-setup-$version.exe" -Destination 'dist\protected-runtime-setup.exe'
-          & $iscc /Qp "/DBuildDir=$PWD\dist" "/DAppVersion=$version" "/O$PWD\installer" tools\package\gesher.iss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          tools/package/package-portable.ps1 -BuildDir "$PWD/dist" -OutDir "$PWD/installer" -Version $version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $outputs = @(Get-ChildItem installer,usb-authority-installer -File | ForEach-Object {
-            [ordered]@{path=$_.FullName.Substring($PWD.Path.Length + 1); sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); size=$_.Length}
-          })
-          $outputs | ConvertTo-Json -Depth 4 | Set-Content component-output-digests.json -Encoding utf8
-          @"
-          Installer compiler component succeeded.
-          Producer: run46927162342 attempt1, source2e1b0d8644aee01c5222ded5be8637f6c099b5c3.
-          Packager source: $env:GITHUB_SHA; real component execution: $env:GITHUB_RUN_ID/$env:GITHUB_RUN_ATTEMPT.
-          Both ISCC invocations and the portable ZIP used actual verified older production suppliers.
-          The originally absent filesystem helper was separately built from production 5c1d1ccc59551dac4c5fc512565ffcefb4414205, with exact recorded source hashes, the reviewed WFP enumeration, typed-package and exact user/package intersection repairs, their real process and alternate-user effective-token kernel controls, and the test-only netapi32 link, and one explicitly excluded fixture declaration in a header.
-          The fourth security fixture exercises the current public APK resource broker and rooted Windows file APIs; its production target is extracted unchanged. It is host component evidence, not ART widget inflation or cross-AppContainer Binder qualification.
-          This result does not qualify installation, protected startup, or the current runtime source. Full CI owns those gates.
-          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-
-      - name: Upload explicitly scoped compiler component evidence
+          Get-ChildItem diagnostic-installer -File | ForEach-Object { Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256 } | Format-List | Out-File diagnostic-installer-digests.log
+      - name: Run genuine original CardWake startup and retain the exact ACL phase
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $apk = Join-Path $env:RUNNER_TEMP 'cardwake-otg-root-v1.1.1-release.apk'
+          Invoke-WebRequest -Uri 'https://github.com/jcool-j/cardwake-otg-root/releases/download/v1.1.1/cardwake-otg-root-v1.1.1-release.apk' -OutFile $apk
+          if ((Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd0afc9864ab0dd1305537cc0f7e2e8e127c11a31cecb012a1e18e210eaf2b313') { throw 'Original CardWake APK digest mismatch' }
+          diagnostic-source/tests/windows/shell/UsbAuthorityInstaller.ps1 -Setup "$PWD/diagnostic-installer/gesher-usb-broker-setup-0.0.0.exe" -BrokerImage "$PWD/dist/gesher-usb-authority.exe" -CardWakeApk $apk *>&1 | Tee-Object -FilePath cardwake-startup.log
+      - name: Upload mixed-runtime evidence with original and current contexts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pr644-installer-component-old-producer-46927162342-new-packager-${{ github.sha }}
+          name: pr644-startup-diagnostic-${{ matrix.os }}
           if-no-files-found: error
           path: |
-            component-context.json
-            component-output-digests.json
-            runtime-inventory.json
-            ci-owners.json
-            installer/*.exe
-            installer/*-portable.zip
-            installer/*-portable.zip.sha256
-            usb-authority-installer/*.exe
-
-  security-native:
-    name: security-native / ${{ matrix.os }}
-    needs: filesystem-helper
-    if: github.repository == 'palmoni5/gesher' && startsWith(github.ref, 'refs/heads/codex/ci-pr644-')
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022, windows-2025]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: palmoni5/gesher
-          ref: 2e1b0d8644aee01c5222ded5be8637f6c099b5c3
-          path: producer-source
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: palmoni5/gesher
-          ref: 5c1d1ccc59551dac4c5fc512565ffcefb4414205
-          path: helper-source
-          persist-credentials: false
-      - name: Verify the actual current-run helper supplier and exact source proof
-        shell: pwsh
-        run: |
-          python tools/ci/wait_for_job.py --job filesystem-helper --timeout 180 --interval 5
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python .github/ci-diagnostics/security_component.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Run all four real security fixtures outside the packaged runtime
-        shell: pwsh
-        run: |
-          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-          $principal = [Security.Principal.WindowsPrincipal]::new($identity)
-          if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-            throw 'Actual WFP fixture requires the elevated Windows runner token'
-          }
-          "Actual security fixture identity: $($identity.Name), elevated Administrator token"
-          $failures = [Collections.Generic.List[string]]::new()
-          foreach ($test in 'native_network_policy_test', 'compiler_admission_test', 'private_data_migration_test', 'package_resources_broker_test') {
-            try {
-              & ".\component-helper\$test.exe"
-              if ($LASTEXITCODE -ne 0) { $failures.Add("$test exit $LASTEXITCODE") }
-            } catch { $failures.Add("${test}: $_") }
-          }
-          if ($failures.Count -ne 0) { throw ('Actual security fixtures failed: ' + ($failures -join '; ')) }
-
-      - name: Upload actual Windows security supplier evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: pr644-security-${{ matrix.os }}-current-helper-${{ github.sha }}
-          if-no-files-found: error
-          path: |
-            security-component-context.json
-            component-helper/filesystem-helper-provenance.json
+            startup-component-context.json
+            startup-authority-overlay.json
+            retained-owners.json
+            runtime-component/provenance.json
+            native-admission.log
+            cardwake-startup.log
+            diagnostic-installer-digests.log
+            out/usb-authority-installer.log

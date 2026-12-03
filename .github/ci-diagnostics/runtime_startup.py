@@ -1,0 +1,266 @@
+"""Fork-only mixed-runtime startup diagnostic; never a canonical runtime receipt.
+
+Only the authority and standalone admission fixture are built from CURRENT.
+Every other runtime member retains its historical full-workflow producer and
+attempt. Existing receipt/digest/archive/assembly acceptance code is unchanged.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+from installer_component import ROOT, UNCHANGED, committed, git, receipts, require
+from filesystem_helper import LLVM_ARCHIVE_SHA256, digest
+
+CURRENT = '78bc3097cb79b4725e0851d35358bd790bb83ec9'
+RETAINED = 'a719ab1241f9032a1fa8da22759923b07c948911'
+RUN = '47016710811'
+WORKFLOW = 'pr644-runtime-startup-diagnostic'
+ARTIFACT = 'pr644-current-runtime-components'
+TARGETS = ('gesher-usb-authority', 'binder_protected_admission_test')
+ATTEMPTS = {'windows-x64': 1, 'graphics': 1, 'angle': 1, 'arm64': 1,
+            'framework': 2, 'boot-image': 2, 'media': 2, 'filesystem-tools': 2}
+RECIPE = 'cmake/aosp/servicemanager.cmake'
+WRAPPER = '.github/ci-diagnostics/runtime-build/CMakeLists.txt'
+SOURCE = ROOT / 'diagnostic-source'
+OLD = ROOT / 'producer-source'
+
+
+def save(name, value):
+    (ROOT / name).write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
+
+
+def base():
+    require(os.environ.get('GITHUB_ACTIONS') == 'true'
+            and os.environ.get('GITHUB_REPOSITORY') == 'palmoni5/gesher'
+            and os.environ.get('GITHUB_REPOSITORY_ID') == '1478198422'
+            and os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
+            and os.environ.get('GITHUB_REF') == 'refs/heads/codex/ci-pr644-startup-diagnostics'
+            and os.environ.get('GITHUB_WORKFLOW') == WORKFLOW,
+            'Wrong fork-only startup diagnostic context')
+    require(Path.cwd().resolve() == ROOT, 'Wrong component checkout')
+    context = receipts.context()
+    receipts.check_run(context)
+    require(not git(ROOT, 'status', '--porcelain', '--untracked-files=no'), 'Modified component sources')
+    for path, revision in ((SOURCE, CURRENT), (OLD, RETAINED)):
+        require(git(path, 'rev-parse', 'HEAD').decode().strip() == revision
+                and not git(path, 'status', '--porcelain', '--untracked-files=no'), 'Wrong/modified secondary checkout')
+    # Do not fork the security-sensitive artifact acceptance/assembly policy.
+    for relative in UNCHANGED:
+        require(committed(ROOT, context['checkout'], relative) == committed(OLD, RETAINED, relative),
+                'Retained artifact acceptance policy differs: ' + relative)
+    return context
+
+
+def binder_recipe():
+    raw = committed(SOURCE, CURRENT, RECIPE)
+    start = raw.index(b'add_executable(binder_protected_admission_test EXCLUDE_FROM_ALL\n')
+    end = raw.index(b'\n\nadd_executable(', start)
+    return raw[start:end] + b'\n'
+
+
+def source_proof():
+    recipe = binder_recipe()
+    wrapper = committed(ROOT, os.environ['GITHUB_SHA'], WRAPPER)
+    root_cmake = committed(SOURCE, CURRENT, 'CMakeLists.txt')
+    for command in ('add_compile_definitions', 'add_compile_options'):
+        pattern = rb'\b' + command.encode() + rb'\((.*?)\)'
+        require(re.search(pattern, root_cmake, re.S).group(1) == re.search(pattern, wrapper, re.S).group(1),
+                'Compiler defaults differ from production')
+    authority = committed(SOURCE, CURRENT, 'compat/usb_storage/CMakeLists.txt')
+    source_lists = {}
+    for target, raw in ((TARGETS[0], authority), (TARGETS[1], recipe)):
+        args = re.search(rb'add_executable\(' + target.encode() + rb'\s+(.*?)\)', raw, re.S).group(1).decode().split()
+        paths = []
+        for entry in args:
+            if entry == 'EXCLUDE_FROM_ALL':
+                continue
+            entry = entry.replace('${CMAKE_SOURCE_DIR}', str(SOURCE)).replace('${CMAKE_CURRENT_LIST_DIR}', str(SOURCE / 'compat/usb_storage'))
+            paths.append((SOURCE / 'compat/usb_storage' / entry).resolve())
+        source_lists[target] = paths
+    require(tuple(map(len, source_lists.values())) == (27, 8), 'Production source lists changed')
+    pending = [path for paths in source_lists.values() for path in paths]
+    pending += [SOURCE / 'compat/usb_storage/protected_runtime.manifest']
+    closure = {}
+    inactive = (b'#ifdef GESHER_AUDIO_RENDER_BROKER\n#include "brokered_audio.h"\n#include "shared_state.h"\n#endif\n',
+                b'#ifdef GESHER_CAMERA_BROKER_HOST\n#include "brokered_camera.h"\n#endif\n')
+    while pending:
+        path = pending.pop()
+        relative = path.relative_to(SOURCE).as_posix()
+        if relative in closure:
+            continue
+        raw = committed(SOURCE, CURRENT, relative)
+        closure[relative] = hashlib.sha256(raw).hexdigest()
+        scanned = raw
+        if relative == 'compat/binder/binderd.cc':
+            for block in inactive:
+                require(scanned.count(block) == 1, 'Inactive media include guard changed')
+                scanned = scanned.replace(block, b'', 1)
+        for local, public in re.findall(r'^\s*#\s*include\s*(?:"([^"]+)"|<(gesher/[^>]+)>)', scanned.decode(), re.M):
+            include = (path.parent / local if local else SOURCE / 'compat/posix/include' / public).resolve()
+            require(include.is_relative_to(SOURCE) and include.is_file(), 'Unresolved project include: ' + str(include))
+            pending.append(include)
+    return dict(source=CURRENT, target_sources={name: [path.relative_to(SOURCE).as_posix() for path in paths]
+                for name, paths in source_lists.items()}, source_header_sha256=closure,
+                binder_recipe_sha256=hashlib.sha256(recipe).hexdigest(), wrapper_sha256=hashlib.sha256(wrapper).hexdigest(),
+                inactive_media_include_blocks_sha256=[hashlib.sha256(block).hexdigest() for block in inactive],
+                authority_cmake_sha256=hashlib.sha256(authority).hexdigest(),
+                toolchain_sha256=hashlib.sha256(committed(SOURCE, CURRENT, 'cmake/toolchain-llvm-mingw.cmake')).hexdigest())
+
+
+def build(context):
+    require(os.environ['GITHUB_JOB'] == 'build-components', 'Wrong build job')
+    proof = source_proof()
+    tag = '20261006'
+    name = f'llvm-mingw-{tag}-ucrt-ubuntu-22.04-x86_64.tar.xz'
+    release = receipts.get_json(f'repos/mstorsjo/llvm-mingw/releases/tags/{tag}')
+    matches = [asset for asset in release['assets'] if asset['name'] == name]
+    require(release['tag_name'] == tag and len(matches) == 1, 'Compiler asset missing/ambiguous')
+    asset = matches[0]
+    require(asset['digest'] == 'sha256:' + LLVM_ARCHIVE_SHA256
+            and asset['browser_download_url'] == f'https://github.com/mstorsjo/llvm-mingw/releases/download/{tag}/{name}',
+            'Compiler identity changed')
+    subprocess.run(['gh', 'release', 'download', tag, '--repo', 'mstorsjo/llvm-mingw', '--pattern', name], check=True)
+    require(digest(ROOT / name) == LLVM_ARCHIVE_SHA256, 'Compiler bytes mismatch')
+    sdk = ROOT / 'diagnostic-toolchain'
+    sdk.mkdir()
+    subprocess.run(['tar', '-xJf', name, '-C', str(sdk)], check=True)
+    compiler = sdk / name.removesuffix('.tar.xz')
+    require(b'tag android-16.0.0_r4\n' in committed(SOURCE, CURRENT, 'aosp.lock'), 'Unexpected AOSP pin')
+    bionic = ROOT / 'diagnostic-aosp/bionic'
+    subprocess.run(['git', 'clone', '--depth', '1', '--branch', 'android-16.0.0_r4',
+                    'https://android.googlesource.com/platform/bionic', str(bionic)], check=True)
+    aosp_revision = git(bionic, 'rev-parse', 'HEAD').decode().strip()
+    require(git(bionic, 'rev-parse', 'android-16.0.0_r4^{commit}').decode().strip() == aosp_revision
+            and not git(bionic, 'status', '--porcelain'), 'Modified or unpinned bionic headers')
+    generated = ROOT / 'diagnostic-binder-target.cmake'
+    generated.write_bytes(binder_recipe().replace(b'${CMAKE_SOURCE_DIR}', b'${GESHER_SOURCE}'))
+    output = ROOT / 'diagnostic-build'
+    subprocess.run(['cmake', '-G', 'Ninja', '-S', str(ROOT / '.github/ci-diagnostics/runtime-build'), '-B', str(output),
+                    '-DCMAKE_TOOLCHAIN_FILE=' + str(SOURCE / 'cmake/toolchain-llvm-mingw.cmake'),
+                    '-DGESHER_SOURCE=' + str(SOURCE), '-DGESHER_BINDER_RECIPE=' + str(generated),
+                    '-DAOSP_DIR=' + str(bionic.parent), '-DLLVM_MINGW=' + str(compiler),
+                    '-DCMAKE_BUILD_TYPE=RelWithDebInfo', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'], check=True)
+    subprocess.run(['cmake', '--build', str(output), '--target', *TARGETS, '--verbose'], check=True)
+    commands = [entry for entry in json.loads((output / 'compile_commands.json').read_text())
+                if any(target + '.dir' in entry['command'] for target in TARGETS)]
+    require(len([entry for entry in commands if Path(entry['file']).suffix != '.rc']) == 34,
+            'Expected 26 authority C++ +8 admission source compilations')
+    require(all('GESHER_AUDIO_RENDER_BROKER' not in entry['command'] and 'GESHER_CAMERA_BROKER_HOST' not in entry['command']
+                for entry in commands), 'Inactive media includes were enabled')
+    supplier = ROOT / 'runtime-component'
+    supplier.mkdir()
+    executables = {}
+    for target in TARGETS:
+        file = output / (target + '.exe')
+        require(file.is_file(), 'Missing actual component output')
+        shutil.copy2(file, supplier / file.name)
+        executables[file.name] = dict(sha256=digest(file), size=file.stat().st_size)
+    save('runtime-component/provenance.json', dict(scope='Current authority and standalone admission fixture only; no complete current runtime',
+        consumer=context, proof=proof, compiler_asset={key: asset[key] for key in ('id', 'name', 'digest', 'size')},
+        bionic=dict(tag='android-16.0.0_r4', revision=aosp_revision), compile_commands=commands, executables=executables))
+    receipts.check_run(context)
+    receipts.check_checkout(context)
+
+
+def historical(attempt):
+    context = dict(repo='palmoni5/gesher', repo_id='1478198422', head_repo='1478198422',
+                   run_id=RUN, attempt=str(attempt), head=RETAINED, checkout=RETAINED, workflow='ci')
+    run = receipts.get_json(f'repos/{context["repo"]}/actions/runs/{RUN}/attempts/{attempt}')
+    require(receipts.exact_run(run, RUN, str(attempt), RETAINED, context['repo_id'], context['head_repo'], context['repo'])
+            and run['path'] == '.github/workflows/ci.yml' and run['event'] == 'workflow_dispatch',
+            'Historical producer execution identity mismatch')
+    # A later attempt may rerun an unrelated test. Preserve each actual older
+    # execution; never pretend that its producer ran again in the newest attempt.
+    latest = receipts.get_json(f'repos/{context["repo"]}/actions/runs/{RUN}')
+    require(int(latest['run_attempt']) >= 2 and receipts.exact_run(latest, RUN, str(latest['run_attempt']),
+            RETAINED, context['repo_id'], context['head_repo'], context['repo'])
+            and latest['path'] == run['path'] and latest['event'] == run['event'], 'Retained run/source changed')
+    return context
+
+
+def select(context, specs):
+    jobs = receipts.read_jobs(context)
+    inventory = receipts.read_artifacts(f'repos/{context["repo"]}/actions/runs/{context["run_id"]}/artifacts')
+    selected = {}
+    for spec in specs:
+        job = receipts.select_producer(context, jobs, spec['producer'])
+        uploads = [step for step in job.get('steps', []) if 'upload' in step.get('name', '').lower()]
+        require(uploads and all(step.get('conclusion') == 'success' for step in uploads),
+                'Producer lacks its real successful upload execution')
+        if spec['name'] == 'windows-x64':
+            require(job['id'] == 143948041100, 'Wrong actual native producer')
+        elif spec['name'] == 'framework':
+            require(job['id'] == 143965687671, 'Wrong actual framework producer')
+        item = receipts.select_supplier(context, inventory, spec['name'], job, total_count_max=500)
+        selected[spec['name']] = (job, item)
+    return selected
+
+
+def stage(context):
+    require(os.environ['GITHUB_JOB'] == 'runtime', 'Wrong Windows consumer job')
+    # Authenticate the newly built component as this execution's own supplier.
+    component_spec = [dict(name=ARTIFACT, producer='build-components')]
+    current = select(context, component_spec)
+    component = ROOT / 'runtime-component'
+    receipts.download(current[ARTIFACT][1], component)
+    provenance = json.loads((component / 'provenance.json').read_text())
+    require(sorted(path.name for path in component.iterdir()) == sorted(['provenance.json'] + [target + '.exe' for target in TARGETS]),
+            'Unexpected component members')
+    require(provenance['consumer'] == context and provenance['proof'] == source_proof(), 'Current component source/context mismatch')
+    for name, metadata in provenance['executables'].items():
+        file = component / name
+        require(metadata == dict(sha256=digest(file), size=file.stat().st_size), 'Component executable bytes changed')
+    require(set(provenance['executables']) == {target + '.exe' for target in TARGETS}, 'Component executable inventory differs')
+    require(receipts.supplier_identity(current[ARTIFACT]) == receipts.supplier_identity(select(context, component_spec)[ARTIFACT]),
+            'Current component supplier changed')
+    receipts.receipt(context, current[ARTIFACT][1], current[ARTIFACT][0])
+    specs = receipts.batch_manifest(committed(OLD, RETAINED, 'tools/ci/package_artifacts.json'))
+    specs.append(dict(name='filesystem-tools', producer='exec / exec', destination='filesystem_tools'))
+    require({spec['name'] for spec in specs} == set(ATTEMPTS), 'Retained supplier role inventory changed')
+    all_selected, contexts = {}, {}
+    for attempt in (1, 2):
+        original = historical(attempt)
+        subset = [spec for spec in specs if ATTEMPTS[spec['name']] == attempt]
+        selected = select(original, subset)
+        for spec in subset:
+            receipts.download(selected[spec['name']][1], ROOT / 'retained-suppliers' / spec['destination'])
+        again = select(historical(attempt), subset)
+        require(all(receipts.supplier_identity(selected[name]) == receipts.supplier_identity(again[name]) for name in selected),
+                'Historical supplier changed during transfer')
+        for name in selected:
+            all_selected[name] = receipts.supplier_identity(selected[name])
+            contexts[name] = original
+            receipts.receipt(original, selected[name][1], selected[name][0])
+    receipts.check_run(context)
+    receipts.check_checkout(context)
+    save('startup-component-context.json', dict(scope='MIXED diagnostic: retained runtime plus current authority; no current whole-runtime qualification',
+        consumer=context, component=receipts.supplier_identity(current[ARTIFACT]), component_provenance=provenance,
+        retained_contexts=contexts, retained_suppliers=all_selected))
+
+
+def overlay(context):
+    # The production assembler has already produced the unchanged original
+    # owner ledger. Keep it verbatim; record this one replacement separately.
+    target = ROOT / 'dist/gesher-usb-authority.exe'
+    replacement = ROOT / 'runtime-component/gesher-usb-authority.exe'
+    evidence = json.loads((ROOT / 'startup-component-context.json').read_text())
+    require(evidence['consumer'] == context and evidence['component_provenance']['executables'][replacement.name]
+            == dict(sha256=digest(replacement), size=replacement.stat().st_size), 'Current authority changed before overlay')
+    require(target.is_file() and not target.is_symlink(), 'Retained authority missing or linked')
+    previous = dict(sha256=digest(target), size=target.stat().st_size)
+    ledger = (ROOT / 'retained-owners.json').read_bytes()
+    shutil.copy2(replacement, target)
+    require((ROOT / 'retained-owners.json').read_bytes() == ledger, 'Retained owner ledger rewritten')
+    save('startup-authority-overlay.json', dict(scope='One explicit current authority overlay; retained runtime identities unchanged',
+        path=target.relative_to(ROOT).as_posix(), retained=previous, current_source=CURRENT,
+        current=evidence['component_provenance']['executables'][replacement.name], retained_owner_ledger_sha256=hashlib.sha256(ledger).hexdigest()))
+
+
+if __name__ == '__main__':
+    require(len(sys.argv) == 2 and sys.argv[1] in ('build', 'stage', 'overlay'), 'Pass build|stage|overlay')
+    globals()[sys.argv[1]](base())
