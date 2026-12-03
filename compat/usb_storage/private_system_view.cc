@@ -23,20 +23,65 @@ bool Omit(std::wstring_view path) {
   constexpr std::wstring_view ca = L"etc\\security\\cacerts";
   return path == ca || (path.starts_with(ca) && path.size() > ca.size() && path[ca.size()] == L'\\') || path.starts_with(L"etc\\security\\.gesher-cacerts") || path == L"etc\\security\\.gesher-trust-state" || path.starts_with(L"etc\\security\\.gesher-trust-state\\");
 }
-void Verify(HANDLE file, PSID private_sid, PSID server_sid, bool source, bool ca = false) {
+bool IsTrustedInstaller(PSID principal) {
+  // The same exact machine-installer SID accepted by the installed runtime's
+  // ProtectedAcl check. No other service SID or service-group membership fits.
+  constexpr SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
+  constexpr std::array<DWORD, 6> subauthorities{
+      80, 956008885, 3418522649, 1831038044, 1853292631, 2271478464};
+  if (!principal || !IsValidSid(principal) || static_cast<size_t>(*GetSidSubAuthorityCount(principal)) != subauthorities.size() ||
+      std::memcmp(GetSidIdentifierAuthority(principal), &nt, sizeof(nt)) != 0) return false;
+  for (DWORD i = 0; i < subauthorities.size(); ++i) {
+    if (*GetSidSubAuthority(principal, i) != subauthorities[i]) return false;
+  }
+  return true;
+}
+void Verify(HANDLE file, PSID private_sid, PSID server_sid, bool source, bool ca = false,
+            const char** failure_stage = nullptr) {
+  const auto rejected = [failure_stage](const char* other, const char* installer, PSID principal) {
+    if (!failure_stage) return;
+    *failure_stage = other;
+    // Classify only an already-public machine installer SID. Diagnostics
+    // neither export arbitrary identities nor change the rejected ACL.
+    if (IsTrustedInstaller(principal)) *failure_stage = installer;
+  };
   PSID owner = nullptr; PACL dacl = nullptr; Local descriptor;
+  if (failure_stage) *failure_stage = "data.private-system-view.source-security-query";
   Check(GetSecurityInfo(file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
       &owner, nullptr, &dacl, nullptr, reinterpret_cast<PSECURITY_DESCRIPTOR*>(&descriptor.data)));
-  Need(owner && (IsWellKnownSid(owner, WinLocalSystemSid) || (source && IsWellKnownSid(owner, WinBuiltinAdministratorsSid))) && dacl && IsValidAcl(dacl), ERROR_ACCESS_DENIED);
+  if (failure_stage) *failure_stage = "data.private-system-view.source-security";
+  if (!owner || !(IsWellKnownSid(owner, WinLocalSystemSid) || (source && IsWellKnownSid(owner, WinBuiltinAdministratorsSid)))) {
+    rejected("data.private-system-view.source-owner-other", "data.private-system-view.source-owner-trusted-installer", owner);
+    Need(false, ERROR_ACCESS_DENIED);
+  }
+  if (!dacl || !IsValidAcl(dacl)) {
+    if (failure_stage) *failure_stage = "data.private-system-view.source-invalid-acl";
+    Need(false, ERROR_ACCESS_DENIED);
+  }
   for (DWORD i = 0; i < dacl->AceCount; ++i) {
     void* pointer = nullptr; Win(GetAce(dacl, i, &pointer)); const auto* header = static_cast<ACE_HEADER*>(pointer);
     if (header->AceType == ACCESS_DENIED_ACE_TYPE) continue;
-    Need(header->AceType == ACCESS_ALLOWED_ACE_TYPE, ERROR_ACCESS_DENIED);
+    if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) {
+      if (failure_stage) *failure_stage = "data.private-system-view.source-ace-type";
+      Need(false, ERROR_ACCESS_DENIED);
+    }
     const auto* ace = static_cast<ACCESS_ALLOWED_ACE*>(pointer); const PSID trustee = const_cast<DWORD*>(&ace->SidStart);
-    Need(IsValidSid(trustee), ERROR_INVALID_SID);
+    if (!IsValidSid(trustee)) {
+      if (failure_stage) *failure_stage = "data.private-system-view.source-ace-sid";
+      Need(false, ERROR_INVALID_SID);
+    }
+    // An inheritance-only allow template grants nothing on this source
+    // object. Every pinned child is verified separately for effective grants.
+    // Private destination ACLs retain their stricter policy.
+    if (source && (header->AceFlags & INHERIT_ONLY_ACE)) continue;
     if (!(ace->Mask & write_rights)) continue;
-    Need(IsWellKnownSid(trustee, WinLocalSystemSid) || IsWellKnownSid(trustee, WinBuiltinAdministratorsSid) ||
-        EqualSid(trustee, private_sid) || (ca && EqualSid(trustee, server_sid)), ERROR_ACCESS_DENIED);
+    if (!(IsWellKnownSid(trustee, WinLocalSystemSid) || IsWellKnownSid(trustee, WinBuiltinAdministratorsSid) ||
+        EqualSid(trustee, private_sid) || (ca && EqualSid(trustee, server_sid)) || (source && IsTrustedInstaller(trustee)))) {
+      if (failure_stage && (header->AceFlags & INHERIT_ONLY_ACE))
+        *failure_stage = "data.private-system-view.source-writer-inherit-only";
+      else rejected("data.private-system-view.source-writer-other", "data.private-system-view.source-writer-trusted-installer", trustee);
+      Need(false, ERROR_ACCESS_DENIED);
+    }
   }
 }
 std::wstring Hex(const std::array<BYTE,32>& bytes) { constexpr wchar_t digits[]=L"0123456789abcdef"; std::wstring result; for (BYTE b:bytes) { result+=digits[b>>4]; result+=digits[b&15]; } return result; }
@@ -75,35 +120,49 @@ void BoundGenerations(const std::wstring& path) {
 }
 DWORD PreparePrivateSystemView(const std::wstring& runtime, const std::wstring& realm,
     PSID private_sid, PSID server_sid, PSID runtime_capability,
-    std::wstring* view, std::shared_ptr<void>* lifetime) try {
+    std::wstring* view, std::shared_ptr<void>* lifetime, const char** startup_stage) try {
+  const auto step = [startup_stage](const char* name) { if (startup_stage) *startup_stage = name; };
+  step("data.private-system-view.arguments");
   Need(view && view->empty() && lifetime && !*lifetime && private_sid && server_sid && runtime_capability &&
       IsValidSid(private_sid)&&IsValidSid(server_sid)&&IsValidSid(runtime_capability),ERROR_INVALID_PARAMETER);
-  auto pins=std::make_shared<Pins>(); Check(private_assets::Pin(runtime+L"\\system",Omit,&pins->source));
-  for(const auto& entry:pins->source.entries) Verify(entry.file,private_sid,server_sid,true);
+  auto pins=std::make_shared<Pins>();
+  step("data.private-system-view.source-pin");
+  Check(private_assets::Pin(runtime+L"\\system",Omit,&pins->source));
+  step("data.private-system-view.source-security");
+  for(const auto& entry:pins->source.entries) Verify(entry.file,private_sid,server_sid,true,false,startup_stage);
   Need(std::any_of(pins->source.entries.begin(),pins->source.entries.end(),[](const auto& entry){return entry.directory&&entry.relative==L"etc\\security";}),ERROR_PATH_NOT_FOUND);
-  std::array<BYTE,32> identity{},content{};Check(private_assets::Hash(pins->source,true,&identity));Check(private_assets::Hash(pins->source,false,&content));
-  const auto parent=realm+L"\\system-views";Check(private_assets::Directory(parent,private_sid,server_sid,&pins->parent));
+  std::array<BYTE,32> identity{},content{};
+  step("data.private-system-view.source-identity-hash");Check(private_assets::Hash(pins->source,true,&identity));
+  step("data.private-system-view.source-content-hash");Check(private_assets::Hash(pins->source,false,&content));
+  const auto parent=realm+L"\\system-views";
+  step("data.private-system-view.parent-directory");Check(private_assets::Directory(parent,private_sid,server_sid,&pins->parent));
   const auto name=Hex(identity),target=parent+L"\\system-"+name,stage=parent+L"\\building-"+name;
-  const DWORD existing=GetFileAttributesW(target.c_str());
+  step("data.private-system-view.target-existence");const DWORD existing=GetFileAttributesW(target.c_str());
   if(existing==INVALID_FILE_ATTRIBUTES) {
-    Need(GetLastError()==ERROR_FILE_NOT_FOUND||GetLastError()==ERROR_PATH_NOT_FOUND,GetLastError());BoundGenerations(parent);
+    Need(GetLastError()==ERROR_FILE_NOT_FOUND||GetLastError()==ERROR_PATH_NOT_FOUND,GetLastError());
+    step("data.private-system-view.generation-limit");BoundGenerations(parent);
+    step("data.private-system-view.copy");
     Check(private_assets::Copy(pins->source,stage,private_sid,Omit));
-    private_assets::Snapshot copied;Check(private_assets::Pin(stage,Omit,&copied));std::array<BYTE,32> actual{},after{};
-    Check(private_assets::Hash(copied,false,&actual));Check(private_assets::Hash(pins->source,true,&after));Need(actual==content&&after==identity,ERROR_CRC);
+    private_assets::Snapshot copied;
+    step("data.private-system-view.copy-pin");Check(private_assets::Pin(stage,Omit,&copied));std::array<BYTE,32> actual{},after{};
+    step("data.private-system-view.copy-hash");Check(private_assets::Hash(copied,false,&actual));
+    step("data.private-system-view.source-recheck");Check(private_assets::Hash(pins->source,true,&after));Need(actual==content&&after==identity,ERROR_CRC);
     copied={};
-    Win(MoveFileExW(stage.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH));
+    step("data.private-system-view.publish");Win(MoveFileExW(stage.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH));
   }
-  Check(private_assets::Pin(target,Omit,&pins->assets));std::array<BYTE,32> actual{};Check(private_assets::Hash(pins->assets,false,&actual));Need(actual==content,ERROR_CRC);
+  step("data.private-system-view.target-pin");Check(private_assets::Pin(target,Omit,&pins->assets));std::array<BYTE,32> actual{};
+  step("data.private-system-view.target-hash");Check(private_assets::Hash(pins->assets,false,&actual));Need(actual==content,ERROR_CRC);
   // Final name is published before exposing any read capability. A crash can
   // finish these idempotent ACL grants without rewriting published asset data.
   for(const auto& entry:pins->assets.entries) {
+    step("data.private-system-view.target-security");
     Verify(entry.file,private_sid,server_sid,false);
     const auto path=entry.relative.empty()?target:target+L"\\"+entry.relative;
-    Check(appcontainer::Grant(path,runtime_capability,read_only,entry.directory));
-    Check(appcontainer::Grant(path,server_sid,read_only,entry.directory));
+    step("data.private-system-view.capability-grant");Check(appcontainer::Grant(path,runtime_capability,read_only,entry.directory));
+    step("data.private-system-view.server-grant");Check(appcontainer::Grant(path,server_sid,read_only,entry.directory));
   }
-  CaDirectory(target+L"\\etc\\security\\cacerts",private_sid,server_sid,runtime_capability,&pins->ca);
-  CaDirectory(target+L"\\etc\\security\\.gesher-trust-state",private_sid,server_sid,runtime_capability,&pins->trust_state);
+  step("data.private-system-view.ca-directory");CaDirectory(target+L"\\etc\\security\\cacerts",private_sid,server_sid,runtime_capability,&pins->ca);
+  step("data.private-system-view.trust-state-directory");CaDirectory(target+L"\\etc\\security\\.gesher-trust-state",private_sid,server_sid,runtime_capability,&pins->trust_state);
   *view=target;*lifetime=std::move(pins);return ERROR_SUCCESS;
 } catch(const Failure& failure){return failure.code;}catch(...){return ERROR_NOT_ENOUGH_MEMORY;}
 }

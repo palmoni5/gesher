@@ -1492,7 +1492,13 @@ jobs:
           ninja -C out thread_watch_clock_test dlopen_errors_test
           ninja -C out
           # Native fixtures are CI-only; none is installed by gesher.iss.
-          ninja -C out native_network_policy_test desktop_filesystem_host_test desktop_media_host_test install_pipe_test account_chooser_test window_promotion_test permission_dialog_test device_admin_dialog_test compiler_admission_test private_data_migration_test binder_protected_admission_test binder_legacy_name_resolution_test package_resources_broker_test loopback_relay_test loopback_datagram_test retained_socket_fork_test loopback_relay_frames_test relay_worker_exit_test canonical_file_name_test window_frame_test
+          ninja -C out native_network_policy_test desktop_filesystem_host_test desktop_media_host_test install_pipe_test account_chooser_test window_promotion_test permission_dialog_test device_admin_dialog_test compiler_admission_test private_data_migration_test private_system_view_acl_test binder_protected_admission_test raw_dns_transport_test binder_legacy_name_resolution_test package_resources_broker_test loopback_relay_test loopback_datagram_test retained_socket_fork_test loopback_relay_frames_test relay_worker_exit_test canonical_file_name_test window_frame_test
+          "$GESHER_BUILD_LLVM/bin/llvm-readobj" --coff-imports out/raw_dns_probe.exe > out/raw_dns_probe.imports.txt
+          cat out/raw_dns_probe.imports.txt
+          if grep -Ei 'Name: (USER32|SHELL32|WS2_32|FWPUCLNT)\.dll' out/raw_dns_probe.imports.txt; then
+            echo 'Raw DNS caller probe acquired desktop or native network imports' >&2
+            exit 1
+          fi
           ninja -C out arm64_numeric_return_host arm64_numeric_fenv_test
           ninja -C out font_environment_test
 
@@ -2070,7 +2076,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\dist\private_data_migration_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\dist\private_system_view_acl_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\dist\binder_protected_admission_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\dist\binder_protected_admission_test.exe --raw-dns-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\dist\raw_dns_transport_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\dist\binder_legacy_name_resolution_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -2157,8 +2169,16 @@ jobs:
           # image (docs/boot-image.md): without it the runtime fails instead of
           # falling back to imageless running, and it says what it loaded.
           $env:GESHER_REQUIRE_BOOT_IMAGE = '1'
-          Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          $installLog = Join-Path $env:RUNNER_TEMP 'gesher-standard-install.log'
+          $installation = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$installLog`"" -Wait -PassThru
+          if ($installation.ExitCode -ne 0) {
+            Get-Content -LiteralPath $installLog -Tail 100 -ErrorAction SilentlyContinue | Out-Host
+            throw "Standard installer failed with exit $($installation.ExitCode); full log: $installLog"
+          }
           $app = Join-Path $env:LOCALAPPDATA 'Programs\Gesher'
+          if (-not (Test-Path -LiteralPath "$app\gesher-launch.exe" -PathType Leaf)) {
+            throw "Successful standard installer did not publish gesher-launch.exe; full log: $installLog"
+          }
           python tools/test_app_crash_diagnostics.py --launcher "$app\gesher-launch.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Crash dialog host/Windows checks failed' }
           python tools/test_app_crash_runtime.py --runtime "$app" --fixture dist/crashnotice.apk --output out/crash-notice-art
@@ -3092,6 +3112,8 @@ jobs:
           name: portable-runtime-windows-2022
           path: |
             ${{ runner.temp }}/gesher-portable-runtime-*/logs/**
+            ${{ runner.temp }}/gesher-standard-install.log
+            ${{ runner.temp }}/gesher-authority-setup-*.log
             out/installed-isolation/**
           if-no-files-found: warn
 
@@ -3506,6 +3528,7 @@ jobs:
             ${{ runner.temp }}/gesher-root/logs-windows3/*.log
             ${{ runner.temp }}/gesher-root/logs-windows3-shared/*.log
             ${{ runner.temp }}/gesher-root/logs-web3/*.log
+            ${{ runner.temp }}/gesher-root/web3-native-fixture-*/native-assets.json
             ${{ runner.temp }}/web3-*.log
             ${{ runner.temp }}/clipboard-foreground-*/*.log
             ${{ runner.temp }}/clipboard-foreground-*/*.json
@@ -3589,6 +3612,7 @@ jobs:
             ${{ runner.temp }}/web3-query-component-${{ github.run_id }}/*.log
             ${{ runner.temp }}/web3-query-component-${{ github.run_id }}/logs/**
             ${{ runner.temp }}/web3-query-component-${{ github.run_id }}/logs-query-device/**
+            ${{ runner.temp }}/web3-query-component-${{ github.run_id }}/web3-native-fixture-*/native-assets.json
           if-no-files-found: warn
 
   # Ordinary Binder scope is mandatory and separate from production installer

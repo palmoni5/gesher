@@ -615,8 +615,35 @@ void RegisteredClient(const wchar_t *name, HANDLE ticket_pipe, HANDLE resume) {
     message.Put<uint32_t>(wire::kHelloRights);
     message.Put<uint32_t>(wire::kMagic);
     message.Put<uint32_t>(wire::kRightsVersion);
-    Require(WriteMessage(pipe.get(), message), "request ordinary rights from protected pipe");
-    Require(!ReadStatus(pipe.get(), &result), "protected pipe refuses SCM_RIGHTS");
+    Require(WriteMessage(pipe.get(), message), "request authenticated rights from protected pipe");
+    Require(ReadStatus(pipe.get(), &result) && result == 0,
+            "live selected peer opens the managed descriptor transport");
+    // Managed SCM_RIGHTS is supported. Its legacy TCP queue addressing must
+    // still be unavailable to a protected peer; that caller uses retained
+    // authenticated AF_UNIX carrier capabilities instead.
+    const FixtureHandle fence(CreateEventW(nullptr, TRUE, TRUE, nullptr));
+    Require(fence != nullptr, "create actual completed fence offer");
+    WireReply deposit;
+    deposit.Put<uint32_t>(wire::kRightsDeposit);
+    deposit.Put<uint64_t>(1);  // legacy stream queue, never a managed carrier
+    deposit.Put<uint64_t>(0);
+    deposit.Put<uint64_t>(1);
+    deposit.Put<uint64_t>(100);
+    deposit.Put<uint64_t>(0);
+    deposit.Put<uint32_t>(1);
+    deposit.Put<uint64_t>(reinterpret_cast<uintptr_t>(fence.get()));
+    deposit.Put<uint64_t>(wire::kCompletedNativeFenceMetadata);
+    deposit.Put<uint64_t>(0);
+    deposit.Put<uint32_t>(wire::kNativeFenceFileDescription);
+    deposit.Put<uint64_t>(0);
+    Require(WriteMessage(pipe.get(), deposit), "attempt legacy queue addressing on managed rights transport");
+    std::vector<uint8_t> response;
+    Require(ReadMessage(pipe.get(), &response), "receive protected legacy queue denial");
+    In reply{response.data(), response.data() + response.size()};
+    uint64_t first = 1, second = 1;
+    Require(reply.Get(&result) && result == -EOPNOTSUPP && reply.Get(&first) && reply.Get(&second)
+            && first == 0 && second == 0 && reply.p == reply.end,
+            "protected peer cannot publish a legacy queue or receive capability tokens");
   }
   {
     const auto pipe = Connect(name);
@@ -815,17 +842,43 @@ void SealedSessionRegistration(HANDLE job, UserPolicy& owner) {
 
 FixtureHandle StartChild(HANDLE job, const std::wstring& args, UserPolicy& owner,
                          ProtectedPeers* peers = nullptr, ProtectedIdentity* peer = nullptr,
-                         std::span<HANDLE> inherited = {}, PeerRole role = PeerRole::kClient) {
+                         std::span<HANDLE> inherited = {}, PeerRole role = PeerRole::kClient,
+                         bool capture_error = false) {
   wchar_t image[MAX_PATH]{};
   const DWORD size = GetModuleFileNameW(nullptr, image, MAX_PATH);
   Require(size && size < MAX_PATH, "get test executable");
   std::wstring command = std::wstring(L"\"") + image + L"\" " + args;
 
+  FixtureHandle error, null_input, null_output;
+  std::vector<HANDLE> child_handles(inherited.begin(), inherited.end());
+  if (capture_error) {
+    HANDLE raw_error = nullptr;
+    Require(DuplicateHandle(GetCurrentProcess(), GetStdHandle(STD_ERROR_HANDLE),
+        GetCurrentProcess(), &raw_error, 0, TRUE, DUPLICATE_SAME_ACCESS),
+        "duplicate only the selected child's diagnostic stream");
+    error.reset(raw_error);
+    SECURITY_ATTRIBUTES inherit_stdio{sizeof(inherit_stdio), nullptr, TRUE};
+    null_input.reset(CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        &inherit_stdio, OPEN_EXISTING, 0, nullptr));
+    null_output.reset(CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        &inherit_stdio, OPEN_EXISTING, 0, nullptr));
+    Require(null_input.get() != INVALID_HANDLE_VALUE && null_output.get() != INVALID_HANDLE_VALUE,
+        "open only the selected child's unused standard streams");
+    child_handles.push_back(null_input.get());
+    child_handles.push_back(null_output.get());
+    child_handles.push_back(error.get());
+  }
   STARTUPINFOEXW setup{};
-  setup.StartupInfo.cb = inherited.empty() ? sizeof(STARTUPINFOW) : sizeof(setup);
+  setup.StartupInfo.cb = child_handles.empty() ? sizeof(STARTUPINFOW) : sizeof(setup);
+  if (capture_error) {
+    setup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    setup.StartupInfo.hStdInput = null_input.get();
+    setup.StartupInfo.hStdOutput = null_output.get();
+    setup.StartupInfo.hStdError = error.get();
+  }
   DWORD flags = CREATE_NO_WINDOW | CREATE_SUSPENDED;
   std::vector<std::byte> storage;
-  if (!inherited.empty()) {
+  if (!child_handles.empty()) {
     SIZE_T bytes = 0;
     InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
     storage.resize(bytes);
@@ -833,12 +886,12 @@ FixtureHandle StartChild(HANDLE job, const std::wstring& args, UserPolicy& owner
     Require(InitializeProcThreadAttributeList(setup.lpAttributeList, 1, 0, &bytes),
             "initialize explicit fixture handle inheritance");
     Require(UpdateProcThreadAttribute(setup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-        inherited.data(), inherited.size_bytes(), nullptr, nullptr), "allow fixture handles only");
+        child_handles.data(), child_handles.size() * sizeof(HANDLE), nullptr, nullptr), "allow fixture handles only");
     flags |= EXTENDED_STARTUPINFO_PRESENT;
   }
   PROCESS_INFORMATION child{};
   const BOOL created = CreateProcessW(image, command.data(), &owner.security, &owner.security,
-      !inherited.empty(), flags, nullptr, nullptr, &setup.StartupInfo, &child);
+      !child_handles.empty(), flags, nullptr, nullptr, &setup.StartupInfo, &child);
   if (setup.lpAttributeList) DeleteProcThreadAttributeList(setup.lpAttributeList);
   Require(created, "start actual separate client process");
   FixtureHandle process(child.hProcess), thread(child.hThread);
@@ -856,6 +909,8 @@ void Finished(HANDLE child, const char* operation) {
   Require(WaitForSingleObject(child, kWait) == WAIT_OBJECT_0 &&
       GetExitCodeProcess(child, &result) && result == 0, operation);
 }
+
+#include "binder_raw_dns_test.h"
 
 void LocalPairRpcContracts() {
   namespace relay = gesher::loopback_relay;
@@ -999,7 +1054,7 @@ void Test() {
   auto child = StartChild(job.get(), L"--selected " + name + L" " +
       std::to_wstring(reinterpret_cast<uintptr_t>(writer.get())) + L" " +
       std::to_wstring(reinterpret_cast<uintptr_t>(proceed.get())),
-      owner, &peers, &selected, inherited);
+      owner, &peers, &selected, inherited, PeerRole::kClient, true);
   writer.reset();
   Ticket found;
   Require(ReadExact(reader.get(), &found, sizeof(found)), "selected child exercised allowed operations");
@@ -1025,6 +1080,7 @@ void Test() {
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "--raw-dns-only") { RawDnsRpcContracts(); return 0; }
   if (argc == 4 && std::string_view(argv[1]) == "--launcher-stdio-child") {
     LauncherStdioChild(reinterpret_cast<HANDLE>(std::strtoull(argv[2], nullptr, 10)),
         reinterpret_cast<HANDLE>(std::strtoull(argv[3], nullptr, 10))); return 0;
