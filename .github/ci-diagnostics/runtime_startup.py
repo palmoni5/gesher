@@ -17,7 +17,7 @@ from installer_component import ROOT, UNCHANGED, committed, git, receipts, requi
 from filesystem_helper import LLVM_ARCHIVE_SHA256, digest
 import github_jobs as jobs_api
 
-CURRENT = '170cfef0abf9d203a052cbfd8ff74f58d6c6b83b'
+CURRENT = '41b3174502b40022c96ce5e951dd1b9098e5f39f'
 RETAINED = 'a719ab1241f9032a1fa8da22759923b07c948911'
 RUN = '47016710811'
 WORKFLOW = 'pr644-runtime-startup-diagnostic'

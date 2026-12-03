@@ -205,7 +205,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 170cfef0abf9d203a052cbfd8ff74f58d6c6b83b
+          ref: 41b3174502b40022c96ce5e951dd1b9098e5f39f
           persist-credentials: false
       - name: Run extracted production UIA contracts at the explicit host COM boundary
         run: python3 tools/test_uia_snapshot_contracts.py --sanitize
@@ -221,7 +221,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 170cfef0abf9d203a052cbfd8ff74f58d6c6b83b
+          ref: 41b3174502b40022c96ce5e951dd1b9098e5f39f
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -254,7 +254,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 170cfef0abf9d203a052cbfd8ff74f58d6c6b83b
+          ref: 41b3174502b40022c96ce5e951dd1b9098e5f39f
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -360,7 +360,7 @@ jobs:
       - uses: actions/checkout@v4
         if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
         with:
-          ref: 170cfef0abf9d203a052cbfd8ff74f58d6c6b83b
+          ref: 41b3174502b40022c96ce5e951dd1b9098e5f39f
           path: reinstall-fixture
           persist-credentials: false
       - name: Authenticate the exact independently updated reinstall fixture
