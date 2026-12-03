@@ -17,33 +17,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: ilammy/msvc-dev-cmd@v1
-      - name: Compile actual production archive fixture
+      - name: Exercise production archive assertions under runner and SYSTEM
         shell: cmd
-        run: cl /nologo /std:c++20 /EHsc /W4 /WX /utf-8 /D_WIN32_WINNT=0x0A00 /Icompat\framework tests\native\legacy_keystore_archive_test.cc compat\framework\legacy_keystore_archive.cc /Fe:archive-test.exe /link advapi32.lib bcrypt.lib userenv.lib
-      - name: Run unchanged assertions as runner and actual SYSTEM
-        shell: pwsh
-        run: |
-          & .\archive-test.exe "$PWD\runner-sandbox" *> runner.log
-          $runnerExit = $LASTEXITCODE
-          $script = "whoami /all > `"$PWD\system-identity.log`"`r`n`"$PWD\archive-test.exe`" `"$PWD\system-sandbox`" > `"$PWD\system.log`" 2>&1`r`necho %errorlevel% > `"$PWD\system.exit`""
-          Set-Content system.cmd $script -Encoding ascii
-          $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/d /c `"$PWD\system.cmd`"" -WorkingDirectory "$PWD"
-          Register-ScheduledTask -TaskName GesherArchiveDiagnostic -Action $action -User SYSTEM -RunLevel Highest -Force | Out-Null
-          try {
-            Start-ScheduledTask -TaskName GesherArchiveDiagnostic
-            $deadline = (Get-Date).AddSeconds(90)
-            while (!(Test-Path system.exit) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
-            Get-Content runner.log
-            Get-Content system.log
-            Get-Content system-identity.log
-            if (!(Test-Path system.exit)) { throw 'SYSTEM fixture deadline expired' }
-            $systemExit = [int](Get-Content system.exit)
-            if ($runnerExit -ne 0 -or $systemExit -ne 0) { throw "Archive exits runner=$runnerExit SYSTEM=$systemExit" }
-          } finally { Unregister-ScheduledTask -TaskName GesherArchiveDiagnostic -Confirm:$false }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: archive-${{ matrix.os }}
-          path: |
-            *.log
-            system.exit
+        run: python tools/test_legacy_keystore_archive.py --cxx cl --system
