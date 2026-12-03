@@ -13,14 +13,14 @@ import runtime_startup as old
 from runtime_startup import ROOT, SOURCE, OLD, CURRENT, RETAINED, receipts, require, git, committed, digest, save
 
 FRESH = dict(repo='palmoni5/gesher', repo_id='1478198422', head_repo='1478198422',
-             run_id='47083334868', attempt='1', workflow='ci',
-             head='c9098bbc7ed0ee8a14a4b25118dcd9c8a5db02e0',
-             checkout='c9098bbc7ed0ee8a14a4b25118dcd9c8a5db02e0')
+             run_id='47089436977', attempt='1', workflow='ci',
+             head='2468967e4dbe2cd9ab00bcf9198e689c8beeddd5',
+             checkout='2468967e4dbe2cd9ab00bcf9198e689c8beeddd5')
 FORK_ONLY = {
     '.github/ci-diagnostics/canonical-catalog.json': '88ffdac9f721cc0e07210384a02f0eae2d1e88e487e03b46e25c27d3e13149a6',
     '.github/ci-diagnostics/catalog_version.py': '87a5783e3058ab2a686601ae7e1b0cfa2c120a65eb148d2512980f7866c8f8f3',
-    '.github/workflows/ci.yml': 'e2548d8a8d13b600098cbbe2dd6e3922f56540bd704985a07f8bdd7f2cbc55ac',
-    '.github/workflows/framework.yml': 'f6324e7bf38f8d7be2f39641b969b47ddccd11c037d08971d99a5f497e6ae0cc',
+    '.github/workflows/ci.yml': '4088b8a1e6947afa128dca3a8095b9c54c9f184530422c50ba5750c540ceeaba',
+    '.github/workflows/framework.yml': '8764dcfcb944dabaf999204c4a0ed9c45d31729442826845650b2c6dd73173d1',
     'tools/ci/test_cache_policy.py': '2f0c7d15572f385cc1cbab93ad3581bbcfb2fa1bd37689afd7d5f964ef1a51b5',
 }
 NATIVE = ROOT / 'retained-suppliers/windows_x64'
@@ -36,7 +36,7 @@ def native_selection():
             FRESH['head_repo'], FRESH['repo']) and run['path'] == '.github/workflows/ci.yml'
             and run['event'] == 'workflow_dispatch', 'Wrong fresh native run identity')
     job = receipts.select_producer(FRESH, receipts.read_jobs(FRESH), 'build')
-    require(job['id'] == 144172909301, 'Wrong actual successful fresh native producer')
+    require(job['id'] == 144194253153, 'Wrong actual successful fresh native producer')
     require(any(step.get('conclusion') == 'success' and 'upload' in step.get('name', '').lower()
                 for step in job.get('steps', [])), 'Fresh producer did not upload successfully')
     inventory = receipts.read_artifacts(f'repos/{FRESH["repo"]}/actions/runs/{FRESH["run_id"]}/artifacts')
