@@ -1,4 +1,4 @@
-name: webview
+name: pr644-web3-baseline
 
 on:
   workflow_dispatch:
@@ -7,10 +7,56 @@ permissions:
   contents: read
   actions: read
 
-# Fork-only focused execution through the existing registered CI entry point.
-# Reusable workflow, compiler, probes and assertions are the production ones.
 jobs:
-  webview:
-    uses: ./.github/workflows/webview.yml
-    with:
-      apk: false
+  baseline:
+    name: baseline / ${{ matrix.os }}
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-web3-baseline'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          ref: a719ab1241f9032a1fa8da22759923b07c948911
+          path: producer-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 78bc3097cb79b4725e0851d35358bd790bb83ec9
+          path: diagnostic-source
+          persist-credentials: false
+      - name: Authenticate original complete runtime and the one fixture correction
+        shell: pwsh
+        run: |
+          if ($env:GESHER_COHOST_NATIVE_NETWORK) { throw 'Baseline native-network opt-in must be absent' }
+          python .github/ci-diagnostics/web3_baseline.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Actual original fourteen Web3 cases with native networking option off
+        shell: pwsh
+        run: |
+          if ($env:GESHER_COHOST_NATIVE_NETWORK) { throw 'Baseline native-network opt-in must be absent' }
+          pwsh -NoProfile -File baseline-fixture/tests/windows/run-original14.ps1 -Dir "$PWD/dist" -RuntimeExe "$PWD/dist/dalvikvm.exe" *>&1 | Tee-Object -FilePath web3-baseline-results.txt
+          exit $LASTEXITCODE
+      - name: Preserve explicitly scoped baseline evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr644-web3-baseline-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            web3-baseline-context.json
+            retained-owners.json
+            web3-baseline-results.txt
+            ${{ runner.temp }}/web3-query-component-${{ github.run_id }}/*.log
+            ${{ runner.temp }}/web3-query-component-${{ github.run_id }}/logs/**
+            ${{ runner.temp }}/web3-query-component-${{ github.run_id }}/logs-web3/**
+            ${{ runner.temp }}/web3-*.log
