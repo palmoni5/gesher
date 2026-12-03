@@ -17,7 +17,7 @@ from installer_component import ROOT, UNCHANGED, committed, git, receipts, requi
 from filesystem_helper import LLVM_ARCHIVE_SHA256, digest
 import github_jobs as jobs_api
 
-CURRENT = '4a3ba1ca1152bc9be3517a72f366a0dc26c71350'
+CURRENT = 'e27fb3816c1d318cb4919e83df8cdd6016e58f2c'
 RETAINED = 'a719ab1241f9032a1fa8da22759923b07c948911'
 RUN = '47016710811'
 WORKFLOW = 'pr644-runtime-startup-diagnostic'
@@ -276,24 +276,52 @@ def select(context, specs):
     return selected
 
 
-def stage(context):
-    require(os.environ['GITHUB_JOB'] == 'runtime', 'Wrong Windows consumer job')
-    # Authenticate the newly built component as this execution's own supplier.
-    component_spec = [dict(name=ARTIFACT, producer='build-components')]
-    current = select(context, component_spec)
+def verify_current_files(context):
     component = ROOT / 'runtime-component'
-    receipts.download(current[ARTIFACT][1], component)
-    provenance = json.loads((component / 'provenance.json').read_text())
+    require(component.is_dir() and not component.is_symlink(), 'Missing/linked current component directory')
     require(sorted(path.name for path in component.iterdir()) == sorted(['provenance.json'] + [target + '.exe' for target in TARGETS]),
             'Unexpected component members')
+    require(all(path.is_file() and not path.is_symlink() for path in component.iterdir()), 'Linked/nonregular current component member')
+    provenance = json.loads((component / 'provenance.json').read_text())
     require(provenance['consumer'] == context and provenance['proof'] == source_proof(context['checkout']), 'Current component source/context mismatch')
     for name, metadata in provenance['executables'].items():
         file = component / name
         require(metadata == dict(sha256=digest(file), size=file.stat().st_size), 'Component executable bytes changed')
     require(set(provenance['executables']) == {target + '.exe' for target in TARGETS}, 'Component executable inventory differs')
-    require(receipts.supplier_identity(current[ARTIFACT]) == receipts.supplier_identity(select(context, component_spec)[ARTIFACT]),
+    return provenance
+
+
+def stage_current(context):
+    require(os.environ['GITHUB_JOB'] == 'runtime', 'Wrong Windows consumer job')
+    # Current native qualification must not wait for any historical downloads.
+    component_spec = [dict(name=ARTIFACT, producer='build-components')]
+    current = select(context, component_spec)
+    receipts.download(current[ARTIFACT][1], ROOT / 'runtime-component')
+    provenance = verify_current_files(context)
+    identity = list(receipts.supplier_identity(current[ARTIFACT]))
+    require(identity == list(receipts.supplier_identity(select(context, component_spec)[ARTIFACT])),
             'Current component supplier changed')
     receipts.receipt(context, current[ARTIFACT][1], current[ARTIFACT][0])
+    receipts.check_run(context)
+    receipts.check_checkout(context)
+    save('startup-current-component-context.json', dict(
+        scope='Current five native component fixtures only; no historical runtime or whole-current-runtime qualification',
+        consumer=context, component=identity, component_provenance=provenance))
+
+
+def revalidate_current(context):
+    evidence = json.loads((ROOT / 'startup-current-component-context.json').read_text())
+    require(evidence['consumer'] == context and evidence['component_provenance'] == verify_current_files(context),
+            'Previously authenticated current component context/bytes changed')
+    current = select(context, [dict(name=ARTIFACT, producer='build-components')])
+    require(evidence['component'] == list(receipts.supplier_identity(current[ARTIFACT])),
+            'Previously authenticated current supplier identity changed')
+    return evidence
+
+
+def stage_historical(context):
+    require(os.environ['GITHUB_JOB'] == 'runtime', 'Wrong Windows consumer job')
+    evidence = revalidate_current(context)
     specs = receipts.batch_manifest(committed(OLD, RETAINED, 'tools/ci/package_artifacts.json'))
     specs.append(dict(name='filesystem-tools', producer='exec / exec', destination='filesystem_tools'))
     require({spec['name'] for spec in specs} == set(ATTEMPTS), 'Retained supplier role inventory changed')
@@ -313,8 +341,9 @@ def stage(context):
             receipts.receipt(original, selected[name][1], selected[name][0])
     receipts.check_run(context)
     receipts.check_checkout(context)
+    require(revalidate_current(context) == evidence, 'Current component changed during historical acquisition')
     save('startup-component-context.json', dict(scope='MIXED diagnostic: retained runtime plus current authority; no current whole-runtime qualification',
-        consumer=context, component=receipts.supplier_identity(current[ARTIFACT]), component_provenance=provenance,
+        consumer=context, component=evidence['component'], component_provenance=evidence['component_provenance'],
         retained_contexts=contexts, retained_suppliers=all_selected))
 
 
@@ -337,5 +366,6 @@ def overlay(context):
 
 
 if __name__ == '__main__':
-    require(len(sys.argv) == 2 and sys.argv[1] in ('build', 'stage', 'overlay'), 'Pass build|stage|overlay')
-    globals()[sys.argv[1]](base())
+    require(len(sys.argv) == 2 and sys.argv[1] in ('build', 'stage-current', 'stage-historical', 'overlay'),
+            'Pass build|stage-current|stage-historical|overlay')
+    globals()[sys.argv[1].replace('-', '_')](base())

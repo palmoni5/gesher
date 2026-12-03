@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 4a3ba1ca1152bc9be3517a72f366a0dc26c71350
+          ref: e27fb3816c1d318cb4919e83df8cdd6016e58f2c
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -55,7 +55,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 4a3ba1ca1152bc9be3517a72f366a0dc26c71350
+          ref: e27fb3816c1d318cb4919e83df8cdd6016e58f2c
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -63,41 +63,61 @@ jobs:
           ref: a719ab1241f9032a1fa8da22759923b07c948911
           path: producer-source
           persist-credentials: false
-      - name: Authenticate current component and each original retained runtime supplier
-        id: stage
+      - name: Authenticate current five native component executables before any historical download
+        id: current
         shell: pwsh
         run: |
           python tools/ci/wait_for_job.py --job build-components --timeout 180 --interval 5
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python .github/ci-diagnostics/runtime_startup.py stage
+          python .github/ci-diagnostics/runtime_startup.py stage-current
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise actual native admission with selected child stderr
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.current.outcome == 'success' }}
         shell: pwsh
         run: |
           & .\runtime-component\binder_protected_admission_test.exe 2>&1 | Tee-Object -FilePath native-admission.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise actual INTERNET-only lowbox raw DNS independently
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.current.outcome == 'success' }}
         shell: pwsh
         run: |
           & .\runtime-component\binder_protected_admission_test.exe --raw-dns-only 2>&1 | Tee-Object -FilePath raw-dns-admission.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise actual Windows raw DNS transport and cancellation independently
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.current.outcome == 'success' }}
         shell: pwsh
         run: |
           & .\runtime-component\raw_dns_transport_test.exe 2>&1 | Tee-Object -FilePath raw-dns-transport.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise actual NTFS source ACL positive and negative controls independently
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.current.outcome == 'success' }}
         shell: pwsh
         run: |
           & .\runtime-component\private_system_view_acl_test.exe 2>&1 | Tee-Object -FilePath source-acl.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload early current-only native diagnostic receipts
+        if: ${{ always() && steps.current.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr644-current-native-diagnostics-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            startup-current-component-context.json
+            runtime-component/provenance.json
+            native-admission.log
+            raw-dns-admission.log
+            raw-dns-transport.log
+            source-acl.log
+      - name: Authenticate historical runtime only for the independent CardWake diagnostic
+        id: historical
+        if: ${{ !cancelled() && steps.current.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python .github/ci-diagnostics/runtime_startup.py stage-historical
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Assemble retained bytes and explicitly replace only the authority component
         id: assemble
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.historical.outcome == 'success' }}
         shell: pwsh
         run: |
           foreach ($owner in 'windows_x64', 'framework', 'graphics', 'angle', 'arm64', 'boot_image', 'media') {
@@ -131,6 +151,7 @@ jobs:
           name: pr644-startup-diagnostic-${{ matrix.os }}
           if-no-files-found: error
           path: |
+            startup-current-component-context.json
             startup-component-context.json
             startup-authority-overlay.json
             retained-owners.json
