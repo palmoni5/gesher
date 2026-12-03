@@ -7,17 +7,26 @@ $Directory = (Resolve-Path -LiteralPath $Directory).Path
 if ($Executable.Contains('"') -or $Directory.Contains('"') -or
     $Executable.Contains('%') -or $Directory.Contains('%')) { throw 'Unsupported fixture path' }
 $name = 'GesherArchive-' + [guid]::NewGuid().ToString('N')
-$script = Join-Path $Directory 'system.cmd'
+$script = Join-Path $Directory 'system.ps1'
 $log = Join-Path $Directory 'system.log'
 $result = Join-Path $Directory 'system.exit'
 $identity = Join-Path $Directory 'system-identity.log'
-Set-Content -LiteralPath $script -Encoding ascii -Value @"
-@echo off
-whoami /user > "$identity"
-"$Executable" "$Directory\system-sandbox" > "$log" 2>&1
-echo %errorlevel% > "$result"
-"@
-$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument "/d /c `"$script`"" -WorkingDirectory $Directory
+$sandbox = [IO.Path]::GetFullPath((Join-Path $Directory 'system-sandbox'))
+if (![string]::Equals([IO.Path]::GetDirectoryName($sandbox), $Directory, [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'SYSTEM scratch path escaped fixture directory'
+}
+$quote = { param($value) "'" + $value.Replace("'", "''") + "'" }
+$body = @(
+    "whoami /user > $(& $quote $identity)"
+    "& $(& $quote $Executable) $(& $quote $sandbox) *> $(& $quote $log)"
+    '$code = $LASTEXITCODE'
+    # Only SYSTEM can remove its protected archive; do so before returning
+    # ownership of the temporary fixture to Python. Keep failure status.
+    "try { Remove-Item -LiteralPath $(& $quote $sandbox) -Recurse -Force -ErrorAction Stop } catch { Add-Content -LiteralPath $(& $quote $log) `$_; `$code = 1 }"
+    "Set-Content -LiteralPath $(& $quote $result) -Value `$code"
+)
+Set-Content -LiteralPath $script -Encoding Unicode -Value $body
+$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$script`"" -WorkingDirectory $Directory
 Register-ScheduledTask -TaskName $name -Action $action -User SYSTEM -RunLevel Highest | Out-Null
 try {
     Start-ScheduledTask -TaskName $name
