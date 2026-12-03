@@ -1,9 +1,9 @@
 param([Parameter(Mandatory)][string]$Dir)
 $ErrorActionPreference = 'Stop'
 $Dir = (Resolve-Path -LiteralPath $Dir).Path
-Write-Host "ISOLATED_NATIVE_CONTRACT_OBSERVATIONS os=$([Environment]::OSVersion.Version) image=$env:ImageVersion; retained supplier, no current qualification"
+Write-Host "ISOLATED_NATIVE_CONTRACT_OBSERVATIONS os=$([Environment]::OSVersion.Version) image=$env:ImageVersion; exact pinned supplier, no complete runtime qualification"
 foreach ($name in 'altstack_contract_test.exe','retained_socket_fork_test.exe') {
-    if (-not (Test-Path -LiteralPath (Join-Path $Dir $name) -PathType Leaf)) { throw "Missing retained fixture $name" }
+    if (-not (Test-Path -LiteralPath (Join-Path $Dir $name) -PathType Leaf)) { throw "Missing pinned fixture $name" }
 }
 $overall = 0
 & (Join-Path $Dir 'retained_socket_fork_test.exe') *> retained-socket-unobserved.log

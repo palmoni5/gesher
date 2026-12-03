@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   native-contracts:
-    name: retained native observations / ${{ matrix.os }}
+    name: pinned native observations / ${{ matrix.os }}
     if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics'
     strategy:
       fail-fast: false
@@ -23,12 +23,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Authenticate exact retained native supplier for isolated observations
+      - name: Authenticate exact pinned native supplier for isolated observations
         shell: pwsh
         run: python .github/ci-diagnostics/native_contract_supplier.py
       - name: Observe unmodified native contracts with and without an owned debugger
         shell: pwsh
-        run: .github/ci-diagnostics/native_contract_probe.ps1 -Dir retained-suppliers/windows_x64
+        run: .github/ci-diagnostics/native_contract_probe.ps1 -Dir native-contract-supplier
       - uses: actions/upload-artifact@v4
         if: always()
         with:
