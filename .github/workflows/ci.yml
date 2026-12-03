@@ -8,6 +8,18 @@ permissions:
   actions: read
 
 jobs:
+  uia-host-contracts:
+    name: UIA host boundary / follow-up fixture
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 93066806e53e8959d5d49b29d527f2e5f834cd8b
+          persist-credentials: false
+      - name: Run extracted production UIA contracts at the explicit host COM boundary
+        run: python3 tools/test_uia_snapshot_contracts.py --sanitize
   runtime:
     name: runtime / ${{ matrix.os }}
     if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics'
