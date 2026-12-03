@@ -26,6 +26,7 @@ FORK_ONLY = {
 }
 NATIVE = ROOT / 'retained-suppliers/windows_x64'
 AUTHORITY_DELTA = {'compat/usb_storage/protected_runtime_session.cc': ('0a39c0042ae42c22c19b67e9ff0695c1a3028e194d12cd8c7c80f64302018122', 'a76c16b77e209f78731803e0fee02ece51ac8526d182885a64cdaa5577f40102')}
+INSTALLER_DELTA = {'tools/package/usb-broker-runtime-files.iss': ('6c6c9a64be4243da8dd45c1abed2f911937b065720a6bbccf0614d4bca54e8f7', '23550983ecb0cba93b11270699ef897518267ce45a3115e180826318cffa6ce8')}
 # This diagnostic intentionally retains the old Java provider/server. It can
 # qualify native archive progress only, never the current Java or whole runtime.
 RETAINED_JAVA = {
@@ -85,8 +86,8 @@ def stage_current(context):
             and not git(checkout, 'status', '--porcelain', '--untracked-files=no'), 'Wrong/modified fresh producer source')
     fresh_tree, source_tree, old_tree = tree(checkout, FRESH['checkout']), tree(SOURCE, CURRENT), tree(OLD, RETAINED)
     changed = {name for name in fresh_tree.keys() | source_tree.keys() if fresh_tree.get(name) != source_tree.get(name)}
-    require(changed == set(FORK_ONLY) | set(AUTHORITY_DELTA), 'Unexpected source difference beyond exact fork adapters and disclosed authority delta')
-    for path, (before, after) in AUTHORITY_DELTA.items():
+    require(changed == set(FORK_ONLY) | set(AUTHORITY_DELTA) | set(INSTALLER_DELTA), 'Unexpected source difference beyond exact fork adapters and disclosed authority/installer deltas')
+    for path, (before, after) in (AUTHORITY_DELTA | INSTALLER_DELTA).items():
         require(hashlib.sha256(committed(checkout, FRESH['checkout'], path)).hexdigest() == before
                 and hashlib.sha256(committed(SOURCE, CURRENT, path)).hexdigest() == after, 'Authority source delta changed')
     for path, expected in FORK_ONLY.items():
@@ -118,7 +119,7 @@ def stage_current(context):
     save('startup-current-component-context.json', dict(
         scope='Entire fresh native supplier; retained Java/boot are not current runtime qualification',
         consumer=context, native_context=FRESH, native_supplier=identity, native_files=inventory,
-        installer_source=CURRENT, fork_only_sha256=FORK_ONLY, authority_delta_sha256=AUTHORITY_DELTA,
+        installer_source=CURRENT, fork_only_sha256=FORK_ONLY, authority_delta_sha256=AUTHORITY_DELTA, installer_delta_sha256=INSTALLER_DELTA,
         unchanged_retained_source_roots=['aosp.lock'],
         retained_java_differences=RETAINED_JAVA,
         framework_build_recipe_changed=source_tree.get('tools/framework/build.py') != old_tree.get('tools/framework/build.py')))
