@@ -17,7 +17,7 @@ from installer_component import ROOT, UNCHANGED, committed, git, receipts, requi
 from filesystem_helper import LLVM_ARCHIVE_SHA256, digest
 import github_jobs as jobs_api
 
-CURRENT = 'a2cee07cfd82c6fa617ad9b14d0f40323c0bd2e7'
+CURRENT = '6e7ecd72423cef6517d4b0346797fd7523d23f86'
 RETAINED = 'a719ab1241f9032a1fa8da22759923b07c948911'
 RUN = '47016710811'
 WORKFLOW = 'pr644-runtime-startup-diagnostic'
@@ -66,6 +66,8 @@ def binder_recipe():
     return raw[start:end] + b'\n'
 
 def broker_recipe():
+    # Core target only. media.cmake's audio object/link/include/define
+    # augmentation is explicitly excluded, hashed and never qualified here.
     raw = committed(SOURCE, CURRENT, RECIPE)
     start = raw.index(b'add_executable(binderd ')
     end = raw.index(b'\n\nadd_executable(binder_protected_admission_test', start)
@@ -96,6 +98,11 @@ def source_proof(checkout):
     dns = dns_recipes()
     wrapper = committed(ROOT, checkout, WRAPPER)
     root_cmake = committed(SOURCE, CURRENT, 'CMakeLists.txt')
+    media_recipe = committed(SOURCE, CURRENT, 'cmake/aosp/media.cmake')
+    for augmentation in (b'target_link_libraries(binderd PRIVATE gesher_media_audio)',
+                         b'target_include_directories(binderd PRIVATE ${_media}/audio)',
+                         b'target_compile_definitions(binderd PRIVATE GESHER_AUDIO_RENDER_BROKER=1)'):
+        require(media_recipe.count(augmentation) == 1, 'Production Binder audio augmentation changed')
     for command in ('add_compile_definitions', 'add_compile_options'):
         pattern = rb'\b' + command.encode() + rb'\((.*?)\)'
         require(re.search(pattern, root_cmake, re.S).group(1) == re.search(pattern, wrapper, re.S).group(1),
@@ -148,6 +155,7 @@ def source_proof(checkout):
                 for name, paths in source_lists.items()}, source_header_sha256=closure,
                 binder_recipe_sha256=hashlib.sha256(recipe).hexdigest(), wrapper_sha256=hashlib.sha256(wrapper).hexdigest(),
                 broker_recipe_sha256=hashlib.sha256(broker_recipe()).hexdigest(),
+                binder_core_only=True, excluded_production_audio_recipe_sha256=hashlib.sha256(media_recipe).hexdigest(),
                 dns_recipe_sha256={name:hashlib.sha256(raw).hexdigest() for name,raw in dns.items()},
                 raw_dns_pe_guard_sha256=hashlib.sha256(guard).hexdigest(),
                 inactive_media_include_blocks_sha256=[hashlib.sha256(block).hexdigest() for block in inactive],
@@ -215,7 +223,7 @@ def build(context):
         require(file.is_file(), 'Missing actual component output')
         shutil.copy2(file, supplier / file.name)
         executables[file.name] = dict(sha256=digest(file), size=file.stat().st_size)
-    save('runtime-component/provenance.json', dict(scope='Current authority and native Binder broker, standalone admission, NTFS source-ACL and raw-DNS fixtures only; no complete current runtime',
+    save('runtime-component/provenance.json', dict(scope='Current authority and Binder CORE WITHOUT production audio augmentation; standalone admission, NTFS source-ACL and raw-DNS fixtures only; no complete native Binder or current runtime qualification',
         consumer=context, proof=proof, compiler_asset={key: asset[key] for key in ('id', 'name', 'digest', 'size')},
         bionic=dict(tag='android-16.0.0_r4', revision=aosp_revision), compile_commands=commands, executables=executables,
         raw_dns_probe_imports=dict(text=probe_imports, sha256=hashlib.sha256(probe_imports.encode()).hexdigest())))

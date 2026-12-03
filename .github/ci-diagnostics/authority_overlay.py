@@ -1,4 +1,4 @@
-﻿"""Explicit authority/Binder overlay; never whole-current-runtime evidence."""
+"""Explicit authority/core-Binder (audio excluded) overlay; never whole-current-runtime evidence."""
 import shutil
 import runtime_startup as current
 import fresh_native_startup as native
@@ -29,7 +29,7 @@ for name in ('gesher-usb-authority.exe', 'binderd.exe'):
 require((ROOT / 'retained-owners.json').read_bytes() == ledger, 'Overlay changed ledger')
 require(current.verify_current_files(context) == proof and native.revalidate(context) == base, 'Suppliers changed during overlay')
 save('startup-authority-overlay.json', dict(
-    scope='Explicit current authority and native Binder; other base native and old Java/boot retain separate identities, not current whole-runtime qualification',
+    scope='Explicit current authority and core Binder WITHOUT production audio augmentation; no complete Binder or whole-runtime qualification; other native and Java/boot retain separate identities',
     consumer=context, base_native=base['native_context'], overlays=overlays,
     component_identity=identity, component_provenance=proof,
     authority_source_delta_sha256=native.AUTHORITY_DELTA, broker_source_delta_sha256=native.BROKER_DELTA))
