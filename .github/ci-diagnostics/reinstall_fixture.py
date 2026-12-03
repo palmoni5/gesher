@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess
 import runtime_startup as current
 from runtime_startup import ROOT, digest, git, require, save
-REF = '9e93c4c8bb197979dcbd1437425ce9a8c63a59a5'
+REF = '6c5c7b0a2eb6e727323449e61419fc2e3c2f3f51'
 EXPECTED = {'tests/windows/shell/UsbAuthorityInstaller.ps1': '1fbd174b8ee50caa6b175cc26f1410896f73d58e404184f8cba670bd9d914467', 'tests/windows/shell/UsbAuthorityIdentityProbe.ps1': '3ee621ab453a92a22a478b59d9549577a560902392042b31001dd3046763efad'}
 context = current.base()
 source = ROOT / 'reinstall-fixture'

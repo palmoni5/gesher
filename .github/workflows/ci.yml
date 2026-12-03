@@ -205,7 +205,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 9e93c4c8bb197979dcbd1437425ce9a8c63a59a5
+          ref: 6c5c7b0a2eb6e727323449e61419fc2e3c2f3f51
           persist-credentials: false
       - name: Run extracted production UIA contracts at the explicit host COM boundary
         run: python3 tools/test_uia_snapshot_contracts.py --sanitize
@@ -221,7 +221,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 9e93c4c8bb197979dcbd1437425ce9a8c63a59a5
+          ref: 6c5c7b0a2eb6e727323449e61419fc2e3c2f3f51
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -254,7 +254,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 9e93c4c8bb197979dcbd1437425ce9a8c63a59a5
+          ref: 6c5c7b0a2eb6e727323449e61419fc2e3c2f3f51
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -264,7 +264,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 7d2686bedb2ac795ab4820c34b9ea17ce2ee516e
+          ref: fa73cdf712ac0be75f9249710aac134e34697809
           path: native-producer-source
           persist-credentials: false
       - name: Authenticate entire fresh full-native producer before historical Java downloads
@@ -360,7 +360,7 @@ jobs:
       - uses: actions/checkout@v4
         if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
         with:
-          ref: 9e93c4c8bb197979dcbd1437425ce9a8c63a59a5
+          ref: 6c5c7b0a2eb6e727323449e61419fc2e3c2f3f51
           path: reinstall-fixture
           persist-credentials: false
       - name: Authenticate the exact independently updated reinstall fixture
@@ -400,7 +400,12 @@ jobs:
           $apk = Join-Path $env:RUNNER_TEMP 'cardwake-otg-root-v1.1.1-release.apk'
           Invoke-WebRequest -Uri 'https://github.com/jcool-j/cardwake-otg-root/releases/download/v1.1.1/cardwake-otg-root-v1.1.1-release.apk' -OutFile $apk
           if ((Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd0afc9864ab0dd1305537cc0f7e2e8e127c11a31cecb012a1e18e210eaf2b313') { throw 'Original CardWake APK digest mismatch' }
-          reinstall-fixture/tests/windows/shell/UsbAuthorityInstaller.ps1 -Setup "$PWD/diagnostic-installer/gesher-usb-broker-setup-0.0.0.exe" -BrokerImage "$PWD/dist/gesher-usb-authority.exe" -CardWakeApk $apk *>&1 | Tee-Object -FilePath cardwake-startup.log
+          . diagnostic-source/tests/e2e/apks.ps1
+          $env:GESHER_DIAGNOSTIC_PLAYER_APK = Join-Path $env:RUNNER_TEMP 'com.brouken.player_2174.apk'
+          Get-PinnedApk $env:GESHER_DIAGNOSTIC_PLAYER_APK 'com.brouken.player_2174.apk' '89e459ee69f2350f5006fb514d7a7e7f2f9b4e590c3b03b1f4e66c0ffc16d1a2' @('https://f-droid.org/repo', 'https://ftp.lysator.liu.se/pub/fdroid/repo', 'https://ftp.fau.de/fdroid/repo')
+          python .github/ci-diagnostics/restart_probe.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          restart-fixture/UsbAuthorityInstaller.ps1 -Setup "$PWD/diagnostic-installer/gesher-usb-broker-setup-0.0.0.exe" -BrokerImage "$PWD/dist/gesher-usb-authority.exe" -CardWakeApk $apk *>&1 | Tee-Object -FilePath cardwake-startup.log
       - name: Upload mixed-runtime evidence with original and current contexts
         if: always()
         uses: actions/upload-artifact@v4
@@ -413,6 +418,7 @@ jobs:
             startup-fresh-native-assembly.json
             startup-authority-overlay.json
             startup-reinstall-fixture.json
+            startup-restart-probe.json
             current-filesystem.log
             retained-owners.json
             native-admission.log
