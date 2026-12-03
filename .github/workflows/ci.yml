@@ -205,7 +205,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6e7ecd72423cef6517d4b0346797fd7523d23f86
+          ref: 6a63621ed4e75210e2619c44af6e255c5a564665
           persist-credentials: false
       - name: Run extracted production UIA contracts at the explicit host COM boundary
         run: python3 tools/test_uia_snapshot_contracts.py --sanitize
@@ -221,7 +221,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 6e7ecd72423cef6517d4b0346797fd7523d23f86
+          ref: 6a63621ed4e75210e2619c44af6e255c5a564665
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -254,7 +254,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 6e7ecd72423cef6517d4b0346797fd7523d23f86
+          ref: 6a63621ed4e75210e2619c44af6e255c5a564665
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -264,7 +264,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 6df4d5a92b377a0295cea8b373feb7d02f32095c
+          ref: e3ee30c5c919dd7cf22d1185e3e6956a3b395606
           path: native-producer-source
           persist-credentials: false
       - name: Authenticate entire fresh full-native producer before historical Java downloads
@@ -360,7 +360,7 @@ jobs:
       - uses: actions/checkout@v4
         if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
         with:
-          ref: 6e7ecd72423cef6517d4b0346797fd7523d23f86
+          ref: 6a63621ed4e75210e2619c44af6e255c5a564665
           path: reinstall-fixture
           persist-credentials: false
       - name: Authenticate the exact independently updated reinstall fixture

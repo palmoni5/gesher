@@ -13,7 +13,7 @@ import sys
 import runtime_startup as old
 from runtime_startup import ROOT, SOURCE, OLD, CURRENT, RETAINED, receipts, require, git, committed, digest, save
 
-FRESH = {'repo': 'palmoni5/gesher', 'repo_id': '1478198422', 'head_repo': '1478198422', 'run_id': '47206718472', 'attempt': '1', 'workflow': 'ci', 'head': '6df4d5a92b377a0295cea8b373feb7d02f32095c', 'checkout': '6df4d5a92b377a0295cea8b373feb7d02f32095c'}
+FRESH = {'repo': 'palmoni5/gesher', 'repo_id': '1478198422', 'head_repo': '1478198422', 'run_id': '47207823832', 'attempt': '1', 'workflow': 'ci', 'head': 'e3ee30c5c919dd7cf22d1185e3e6956a3b395606', 'checkout': 'e3ee30c5c919dd7cf22d1185e3e6956a3b395606'}
 FORK_ONLY = {'.github/ci-diagnostics/canonical-catalog.json': 'afa35c2fdde10dc115d8e3bd760e6ea1a83d54d9378fb8b7797acf7a6474f772', '.github/ci-diagnostics/catalog_version.py': 'dd09c34b888ec77a48422cbaceef324094d7a4f777dcce7c646982d16f3e4284', '.github/workflows/ci.yml': '69be5b5810acdd4bafde5e6ec854ebe766d26b85b23762639eb319805a52c7e8', '.github/workflows/framework.yml': '5aaad54077ec6f1d8e947c960c349d2cb77b569c368499688c96cd74e14ab90a', 'tools/ci/test_cache_policy.py': '2f0c7d15572f385cc1cbab93ad3581bbcfb2fa1bd37689afd7d5f964ef1a51b5'}
 NATIVE = ROOT / 'retained-suppliers/windows_x64'
 BROKER_DELTA = {}
@@ -36,7 +36,7 @@ def native_selection():
             FRESH['head_repo'], FRESH['repo']) and run['path'] == '.github/workflows/ci.yml'
             and run['event'] == 'workflow_dispatch', 'Wrong fresh native run identity')
     job = receipts.select_producer(FRESH, receipts.read_jobs(FRESH), 'build')
-    require(job['id'] == 144612998216, 'Wrong actual successful fresh native producer')
+    require(job['id'] == 144617028940, 'Wrong actual successful fresh native producer')
     require(any(step.get('conclusion') == 'success' and 'upload' in step.get('name', '').lower()
                 for step in job.get('steps', [])), 'Fresh producer did not upload successfully')
     inventory = receipts.read_artifacts(f'repos/{FRESH["repo"]}/actions/runs/{FRESH["run_id"]}/artifacts')
