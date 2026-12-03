@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: ce33eb1e4d17269b1de2e5613c2cb85e5d056a9b
+          ref: 1af22d9b940b01e01909d3d3a5776ff13c603c38
           path: native-observation-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -40,7 +40,7 @@ jobs:
       - name: Observe original complete windowing shard with upload framing evidence
         shell: pwsh
         run: |
-          Write-Host 'MIXED_WINDOWING_OBSERVATION native=ce33eb1e4d17269b1de2e5613c2cb85e5d056a9b java=eaa6d78d36200ee43bdc7248e9289bb4be1acced; not final source qualification'
+          Write-Host 'MIXED_WINDOWING_OBSERVATION native=1af22d9b940b01e01909d3d3a5776ff13c603c38 java=eaa6d78d36200ee43bdc7248e9289bb4be1acced; not final source qualification'
           pwsh -NoProfile -File java-observation-source/tests/windows/run-tests.ps1 -Dir "$PWD/dist" -Shard windowing | Tee-Object windowing-observation-results.txt
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
@@ -71,7 +71,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: ce33eb1e4d17269b1de2e5613c2cb85e5d056a9b
+          ref: 1af22d9b940b01e01909d3d3a5776ff13c603c38
           path: native-observation-source
           persist-credentials: false
       - uses: actions/checkout@v4

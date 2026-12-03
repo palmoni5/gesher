@@ -3,7 +3,7 @@ import json
 import os
 from installer_component import ROOT, receipts, require
 PRODUCER = dict(repo='palmoni5/gesher', repo_id='1478198422', head_repo='1478198422',
-    run_id='47142218285', attempt='1', head='ce33eb1e4d17269b1de2e5613c2cb85e5d056a9b', checkout='ce33eb1e4d17269b1de2e5613c2cb85e5d056a9b', workflow='ci')
+    run_id='47152350223', attempt='1', head='1af22d9b940b01e01909d3d3a5776ff13c603c38', checkout='1af22d9b940b01e01909d3d3a5776ff13c603c38', workflow='ci')
 SPECS = [dict(name='windows-x64', producer='build', destination='windows_x64')]
 consumer = receipts.context()
 require(consumer['workflow'] == 'pr644-runtime-startup-diagnostic'
@@ -11,7 +11,7 @@ require(consumer['workflow'] == 'pr644-runtime-startup-diagnostic'
         and os.environ['GITHUB_JOB'] == 'native-contracts', 'Wrong diagnostic receiver')
 receipts.check_run(consumer)
 selected = receipts.batch_snapshot(PRODUCER, SPECS)['windows-x64']
-require(selected[0]['id'] == 144380782634, 'Wrong pinned successful native job')
+require(selected[0]['id'] == 144417123061, 'Wrong pinned successful native job')
 receipts.download(selected[1], ROOT / 'native-contract-supplier')
 again = receipts.batch_snapshot(PRODUCER, SPECS, revalidate=True)['windows-x64']
 require(receipts.supplier_identity(selected) == receipts.supplier_identity(again), 'Supplier changed')
