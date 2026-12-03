@@ -13,9 +13,9 @@ import runtime_startup as old
 from runtime_startup import ROOT, SOURCE, OLD, CURRENT, RETAINED, receipts, require, git, committed, digest, save
 
 FRESH = dict(repo='palmoni5/gesher', repo_id='1478198422', head_repo='1478198422',
-             run_id='47097589709', attempt='1', workflow='ci',
-             head='8a3e296586307517a0020d309d71bd65a0c8ac25',
-             checkout='8a3e296586307517a0020d309d71bd65a0c8ac25')
+             run_id='47101313193', attempt='1', workflow='ci',
+             head='8a63649b0c391c39ae1235371b6ebe2f49f64225',
+             checkout='8a63649b0c391c39ae1235371b6ebe2f49f64225')
 FORK_ONLY = {
     '.github/ci-diagnostics/canonical-catalog.json': '88ffdac9f721cc0e07210384a02f0eae2d1e88e487e03b46e25c27d3e13149a6',
     '.github/ci-diagnostics/catalog_version.py': '87a5783e3058ab2a686601ae7e1b0cfa2c120a65eb148d2512980f7866c8f8f3',
@@ -30,6 +30,9 @@ RETAINED_JAVA = {
     'app/java/com/gesher/app/AndroidKeyStore.java': (
         '9ec9d74e7a371168ee08dff23231fa764f17c6ea7d6e16e7fa6e9d8157916abe',
         '18fda996d1fcd0e96a26ea142e0e7cb53820a11ddd2d9363e83d543320988653'),
+    'app/java/com/gesher/server/AccountSecretStore.java': (
+        '4eb46b41f10ed5a24c0996dd2175bb42d07a2412d7a49e02b7c7d8b0bd38fc1f',
+        'b7c092b1414c6822c7ad0430441bec94f769e738b50a2565a90affcef56e7337'),
     'app/java/com/gesher/server/SystemServer.java': (
         '61f856e87e9cc17f7a387b91f94aee98f7a7d4630e7751d7ad50b6b6052a1eee',
         '3b0b74854efd60db8122c334ed082bce59d692cd2cf870776b118ddf42a4921d'),
@@ -46,7 +49,7 @@ def native_selection():
             FRESH['head_repo'], FRESH['repo']) and run['path'] == '.github/workflows/ci.yml'
             and run['event'] == 'workflow_dispatch', 'Wrong fresh native run identity')
     job = receipts.select_producer(FRESH, receipts.read_jobs(FRESH), 'build')
-    require(job['id'] == 144222669128, 'Wrong actual successful fresh native producer')
+    require(job['id'] == 144235751982, 'Wrong actual successful fresh native producer')
     require(any(step.get('conclusion') == 'success' and 'upload' in step.get('name', '').lower()
                 for step in job.get('steps', [])), 'Fresh producer did not upload successfully')
     inventory = receipts.read_artifacts(f'repos/{FRESH["repo"]}/actions/runs/{FRESH["run_id"]}/artifacts')
