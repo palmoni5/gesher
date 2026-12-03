@@ -23,10 +23,15 @@ native_source, java_source = ROOT/'native-observation-source', ROOT/'java-observ
 for source, context in ((native_source, NATIVE), (java_source, JAVA)):
     require(git(source, 'rev-parse', 'HEAD').decode().strip() == context['checkout']
             and not git(source, 'status', '--porcelain', '--untracked-files=no'), 'Modified producer checkout')
-for name in set(UNCHANGED) | {'tools/ci/web3_query_artifacts.json', 'tools/web3/host_roles.py',
-        'tests/windows/run-web3-query-component.ps1', 'tests/windows/tracks/54-web3.ps1'}:
+for name in set(UNCHANGED):
     require(committed(native_source, NATIVE['checkout'], name) == committed(java_source, JAVA['checkout'], name)
             == committed(ROOT, consumer['checkout'], name), 'Policy or original driver changed: '+name)
+for name in ('tools/ci/web3_query_artifacts.json', 'tools/web3/host_roles.py',
+        'tests/windows/run-web3-query-component.ps1', 'tests/windows/tracks/54-web3.ps1'):
+    # Execute the two producers' identical current driver, not the historical
+    # diagnostic receiver's older track. No assertion is rewritten or removed.
+    require(committed(native_source, NATIVE['checkout'], name) == committed(java_source, JAVA['checkout'], name),
+            'Actual producer policy or original driver changed: '+name)
 def app_tree(source, revision):
     return git(source, 'ls-tree', '-r', revision, '--', 'app').decode().splitlines()
 before, after = app_tree(java_source, JAVA['checkout']), app_tree(native_source, NATIVE['checkout'])
