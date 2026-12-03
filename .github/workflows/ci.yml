@@ -8,6 +8,51 @@ permissions:
   actions: read
 
 jobs:
+  web3-observations:
+    name: mixed UIA observations / ${{ matrix.os }}
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ce33eb1e4d17269b1de2e5613c2cb85e5d056a9b
+          path: native-observation-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: eaa6d78d36200ee43bdc7248e9289bb4be1acced
+          path: java-observation-source
+          persist-credentials: false
+      - name: Authenticate exact mixed UIA supplier roles without relabelling any source
+        shell: pwsh
+        run: python .github/ci-diagnostics/web3_observation.py
+      - name: Observe original fourteen assertions and owner-lifetime regressions
+        shell: pwsh
+        run: |
+          $env:GESHER_COHOST_NATIVE_NETWORK = '1'
+          pwsh -NoProfile -File java-observation-source/tests/windows/run-web3-observation.ps1 -Dir "$PWD/dist" -RuntimeExe "$PWD/dist/dalvikvm-web3-query-test.exe" | Tee-Object web3-observation-results.txt
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mixed-uia-observations-${{ matrix.os }}
+          path: |
+            web3-observation-context.json
+            web3-observation-owners.json
+            web3-observation-results.txt
+            ${{ runner.temp }}/web3-query-component-${{ github.run_id }}/*.log
+            ${{ runner.temp }}/web3-query-component-${{ github.run_id }}/logs*/**
+          if-no-files-found: warn
   native-contracts:
     name: pinned native observations / ${{ matrix.os }}
     if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics'
