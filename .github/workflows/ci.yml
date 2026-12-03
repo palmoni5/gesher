@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 05f2967761a47258122e3574822cdff5f328006f
+          ref: d78c3e3836dc41d847519d2a158ffc5eab3ba6f5
           persist-credentials: false
       - name: Run extracted production UIA contracts at the explicit host COM boundary
         run: python3 tools/test_uia_snapshot_contracts.py --sanitize
@@ -37,7 +37,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 05f2967761a47258122e3574822cdff5f328006f
+          ref: d78c3e3836dc41d847519d2a158ffc5eab3ba6f5
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -47,7 +47,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 8a63649b0c391c39ae1235371b6ebe2f49f64225
+          ref: 8a7a8b245aa5378e40c46d07fc705b01eccf0891
           path: native-producer-source
           persist-credentials: false
       - name: Authenticate entire fresh full-native producer before historical Java downloads
