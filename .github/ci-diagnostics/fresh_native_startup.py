@@ -1,6 +1,7 @@
 """Receiver-only diagnostic: fresh full native supplier plus explicitly old Java.
 
-No component rebuild, authority-only overlay, or whole-current-runtime receipt.
+The separately recorded one-authority overlay is applied by authority_overlay.py.
+Neither layer produces a whole-current-runtime receipt.
 All source/attempt/job/upload-window/digest/archive predicates remain canonical.
 """
 import hashlib
@@ -13,9 +14,9 @@ import runtime_startup as old
 from runtime_startup import ROOT, SOURCE, OLD, CURRENT, RETAINED, receipts, require, git, committed, digest, save
 
 FRESH = dict(repo='palmoni5/gesher', repo_id='1478198422', head_repo='1478198422',
-             run_id='47106003169', attempt='1', workflow='ci',
-             head='8a7a8b245aa5378e40c46d07fc705b01eccf0891',
-             checkout='8a7a8b245aa5378e40c46d07fc705b01eccf0891')
+             run_id='47108794504', attempt='1', workflow='ci',
+             head='840a0b6e6fafabce929613e1b191aa3b7d3facf3',
+             checkout='840a0b6e6fafabce929613e1b191aa3b7d3facf3')
 FORK_ONLY = {
     '.github/ci-diagnostics/canonical-catalog.json': '88ffdac9f721cc0e07210384a02f0eae2d1e88e487e03b46e25c27d3e13149a6',
     '.github/ci-diagnostics/catalog_version.py': '87a5783e3058ab2a686601ae7e1b0cfa2c120a65eb148d2512980f7866c8f8f3',
@@ -24,6 +25,7 @@ FORK_ONLY = {
     'tools/ci/test_cache_policy.py': '2f0c7d15572f385cc1cbab93ad3581bbcfb2fa1bd37689afd7d5f964ef1a51b5',
 }
 NATIVE = ROOT / 'retained-suppliers/windows_x64'
+AUTHORITY_DELTA = {'compat/usb_storage/protected_runtime_session.cc': ('0a39c0042ae42c22c19b67e9ff0695c1a3028e194d12cd8c7c80f64302018122', 'a76c16b77e209f78731803e0fee02ece51ac8526d182885a64cdaa5577f40102')}
 # This diagnostic intentionally retains the old Java provider/server. It can
 # qualify native archive progress only, never the current Java or whole runtime.
 RETAINED_JAVA = {
@@ -49,7 +51,7 @@ def native_selection():
             FRESH['head_repo'], FRESH['repo']) and run['path'] == '.github/workflows/ci.yml'
             and run['event'] == 'workflow_dispatch', 'Wrong fresh native run identity')
     job = receipts.select_producer(FRESH, receipts.read_jobs(FRESH), 'build')
-    require(job['id'] == 144251994396, 'Wrong actual successful fresh native producer')
+    require(job['id'] == 144262632547, 'Wrong actual successful fresh native producer')
     require(any(step.get('conclusion') == 'success' and 'upload' in step.get('name', '').lower()
                 for step in job.get('steps', [])), 'Fresh producer did not upload successfully')
     inventory = receipts.read_artifacts(f'repos/{FRESH["repo"]}/actions/runs/{FRESH["run_id"]}/artifacts')
@@ -83,7 +85,10 @@ def stage_current(context):
             and not git(checkout, 'status', '--porcelain', '--untracked-files=no'), 'Wrong/modified fresh producer source')
     fresh_tree, source_tree, old_tree = tree(checkout, FRESH['checkout']), tree(SOURCE, CURRENT), tree(OLD, RETAINED)
     changed = {name for name in fresh_tree.keys() | source_tree.keys() if fresh_tree.get(name) != source_tree.get(name)}
-    require(changed == set(FORK_ONLY), 'Fresh native differs from installer source outside exact fork adapters')
+    require(changed == set(FORK_ONLY) | set(AUTHORITY_DELTA), 'Unexpected source difference beyond exact fork adapters and disclosed authority delta')
+    for path, (before, after) in AUTHORITY_DELTA.items():
+        require(hashlib.sha256(committed(checkout, FRESH['checkout'], path)).hexdigest() == before
+                and hashlib.sha256(committed(SOURCE, CURRENT, path)).hexdigest() == after, 'Authority source delta changed')
     for path, expected in FORK_ONLY.items():
         require(hashlib.sha256(committed(checkout, FRESH['checkout'], path)).hexdigest() == expected,
                 'Reviewed fork adapter bytes changed: ' + path)
@@ -113,7 +118,7 @@ def stage_current(context):
     save('startup-current-component-context.json', dict(
         scope='Entire fresh native supplier; retained Java/boot are not current runtime qualification',
         consumer=context, native_context=FRESH, native_supplier=identity, native_files=inventory,
-        installer_source=CURRENT, fork_only_sha256=FORK_ONLY,
+        installer_source=CURRENT, fork_only_sha256=FORK_ONLY, authority_delta_sha256=AUTHORITY_DELTA,
         unchanged_retained_source_roots=['aosp.lock'],
         retained_java_differences=RETAINED_JAVA,
         framework_build_recipe_changed=source_tree.get('tools/framework/build.py') != old_tree.get('tools/framework/build.py')))

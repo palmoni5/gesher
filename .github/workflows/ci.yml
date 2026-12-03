@@ -16,11 +16,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: d78c3e3836dc41d847519d2a158ffc5eab3ba6f5
+          ref: a971596c45b023f253b523bc7e5ec6b02580bff6
           persist-credentials: false
       - name: Run extracted production UIA contracts at the explicit host COM boundary
         run: python3 tools/test_uia_snapshot_contracts.py --sanitize
+  build-components:
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: a971596c45b023f253b523bc7e5ec6b02580bff6
+          path: diagnostic-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: a719ab1241f9032a1fa8da22759923b07c948911
+          path: producer-source
+          persist-credentials: false
+      - name: Compile exact production authority closure and separately named native fixtures
+        run: python3 .github/ci-diagnostics/runtime_startup.py build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pr644-current-runtime-components
+          path: runtime-component
+          if-no-files-found: error
   runtime:
+    needs: build-components
     name: runtime / ${{ matrix.os }}
     if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics'
     strategy:
@@ -37,7 +65,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: d78c3e3836dc41d847519d2a158ffc5eab3ba6f5
+          ref: a971596c45b023f253b523bc7e5ec6b02580bff6
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -47,7 +75,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 8a7a8b245aa5378e40c46d07fc705b01eccf0891
+          ref: 840a0b6e6fafabce929613e1b191aa3b7d3facf3
           path: native-producer-source
           persist-credentials: false
       - name: Authenticate entire fresh full-native producer before historical Java downloads
@@ -117,9 +145,16 @@ jobs:
           }
           python .github/ci-diagnostics/fresh_native_startup.py verify-assembly
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Authenticate and record the explicit current authority overlay
+        id: overlay
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python .github/ci-diagnostics/authority_overlay.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compile a fresh mixed-runtime diagnostic installer with the actual authority digest
         id: installer
-        if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.overlay.outcome == 'success' }}
         shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -145,6 +180,7 @@ jobs:
             startup-current-component-context.json
             startup-component-context.json
             startup-fresh-native-assembly.json
+            startup-authority-overlay.json
             retained-owners.json
             native-admission.log
             cohost-network.log
