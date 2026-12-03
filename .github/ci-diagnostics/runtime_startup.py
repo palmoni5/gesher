@@ -1,6 +1,6 @@
 """Fork-only mixed-runtime startup diagnostic; never a canonical runtime receipt.
 
-Only the authority, standalone admission and source-ACL fixtures are built from CURRENT.
+Only the authority, standalone admission, source-ACL and raw-DNS fixtures are built from CURRENT.
 Every other runtime member retains its historical full-workflow producer and
 attempt. Existing receipt/digest/archive/assembly acceptance code is unchanged.
 """
@@ -15,17 +15,20 @@ import sys
 
 from installer_component import ROOT, UNCHANGED, committed, git, receipts, require
 from filesystem_helper import LLVM_ARCHIVE_SHA256, digest
+import github_jobs as jobs_api
 
-CURRENT = '17eda968e7f27375f7db95b3290c25d7b4d85a41'
+CURRENT = '4a3ba1ca1152bc9be3517a72f366a0dc26c71350'
 RETAINED = 'a719ab1241f9032a1fa8da22759923b07c948911'
 RUN = '47016710811'
 WORKFLOW = 'pr644-runtime-startup-diagnostic'
 ARTIFACT = 'pr644-current-runtime-components'
-TARGETS = ('gesher-usb-authority', 'binder_protected_admission_test', 'private_system_view_acl_test')
+TARGETS = ('gesher-usb-authority', 'binder_protected_admission_test', 'private_system_view_acl_test',
+           'raw_dns_probe', 'raw_dns_transport_test')
 ATTEMPTS = {'windows-x64': 1, 'graphics': 1, 'angle': 1, 'arm64': 1,
             'framework': 2, 'boot-image': 2, 'media': 2, 'filesystem-tools': 2}
 RECIPE = 'cmake/aosp/servicemanager.cmake'
 WRAPPER = '.github/ci-diagnostics/runtime-build/CMakeLists.txt'
+PE_FORBIDDEN = r'Name: (USER32|SHELL32|WS2_32|FWPUCLNT)\.dll'
 SOURCE = ROOT / 'diagnostic-source'
 OLD = ROOT / 'producer-source'
 
@@ -63,17 +66,40 @@ def binder_recipe():
     return raw[start:end] + b'\n'
 
 
-def source_proof():
+def dns_recipes():
+    raw = committed(SOURCE, CURRENT, RECIPE)
+    result = {}
+    for target in TARGETS[3:]:
+        start = raw.index(b'add_executable(' + target.encode() + b' EXCLUDE_FROM_ALL')
+        end = raw.index(b'\n\nadd_executable(', start)
+        result[target] = raw[start:end] + b'\n'
+    require(b'add_dependencies(binder_protected_admission_test raw_dns_probe)\n' in result['raw_dns_probe'],
+            'Actual admission/probe dependency changed')
+    return result
+
+
+def source_proof(checkout):
     recipe = binder_recipe()
-    wrapper = committed(ROOT, os.environ['GITHUB_SHA'], WRAPPER)
+    dns = dns_recipes()
+    wrapper = committed(ROOT, checkout, WRAPPER)
     root_cmake = committed(SOURCE, CURRENT, 'CMakeLists.txt')
     for command in ('add_compile_definitions', 'add_compile_options'):
         pattern = rb'\b' + command.encode() + rb'\((.*?)\)'
         require(re.search(pattern, root_cmake, re.S).group(1) == re.search(pattern, wrapper, re.S).group(1),
                 'Compiler defaults differ from production')
+    guard = ('''          "$GESHER_BUILD_LLVM/bin/llvm-readobj" --coff-imports out/raw_dns_probe.exe > out/raw_dns_probe.imports.txt
+          cat out/raw_dns_probe.imports.txt
+          if grep -Ei 'PATTERN' out/raw_dns_probe.imports.txt; then
+            echo 'Raw DNS caller probe acquired desktop or native network imports' >&2
+            exit 1
+          fi
+'''.replace('PATTERN', PE_FORBIDDEN)).encode()
+    require(committed(SOURCE, CURRENT, '.github/workflows/ci.yml').count(guard) == 1,
+            'Actual production raw-DNS PE import guard changed')
     authority = committed(SOURCE, CURRENT, 'compat/usb_storage/CMakeLists.txt')
     source_lists = {}
-    for target, raw in ((TARGETS[0], authority), (TARGETS[1], recipe), (TARGETS[2], authority)):
+    for target, raw in ((TARGETS[0], authority), (TARGETS[1], recipe), (TARGETS[2], authority),
+                        (TARGETS[3], dns[TARGETS[3]]), (TARGETS[4], dns[TARGETS[4]])):
         args = re.search(rb'add_executable\(' + target.encode() + rb'\s+(.*?)\)', raw, re.S).group(1).decode().split()
         paths = []
         for entry in args:
@@ -82,7 +108,7 @@ def source_proof():
             entry = entry.replace('${CMAKE_SOURCE_DIR}', str(SOURCE)).replace('${CMAKE_CURRENT_LIST_DIR}', str(SOURCE / 'compat/usb_storage'))
             paths.append((SOURCE / 'compat/usb_storage' / entry).resolve())
         source_lists[target] = paths
-    require(tuple(map(len, source_lists.values())) == (27, 8, 3), 'Production source lists changed')
+    require(tuple(map(len, source_lists.values())) == (27, 8, 3, 1, 1), 'Production source lists changed')
     pending = [path for paths in source_lists.values() for path in paths]
     pending += [SOURCE / 'compat/usb_storage/protected_runtime.manifest']
     closure = {}
@@ -107,6 +133,8 @@ def source_proof():
     return dict(source=CURRENT, target_sources={name: [path.relative_to(SOURCE).as_posix() for path in paths]
                 for name, paths in source_lists.items()}, source_header_sha256=closure,
                 binder_recipe_sha256=hashlib.sha256(recipe).hexdigest(), wrapper_sha256=hashlib.sha256(wrapper).hexdigest(),
+                dns_recipe_sha256={name:hashlib.sha256(raw).hexdigest() for name,raw in dns.items()},
+                raw_dns_pe_guard_sha256=hashlib.sha256(guard).hexdigest(),
                 inactive_media_include_blocks_sha256=[hashlib.sha256(block).hexdigest() for block in inactive],
                 authority_cmake_sha256=hashlib.sha256(authority).hexdigest(),
                 toolchain_sha256=hashlib.sha256(committed(SOURCE, CURRENT, 'cmake/toolchain-llvm-mingw.cmake')).hexdigest())
@@ -114,7 +142,7 @@ def source_proof():
 
 def build(context):
     require(os.environ['GITHUB_JOB'] == 'build-components', 'Wrong build job')
-    proof = source_proof()
+    proof = source_proof(context['checkout'])
     tag = '20261006'
     name = f'llvm-mingw-{tag}-ucrt-ubuntu-22.04-x86_64.tar.xz'
     release = receipts.get_json(f'repos/mstorsjo/llvm-mingw/releases/tags/{tag}')
@@ -138,7 +166,8 @@ def build(context):
     require(git(bionic, 'rev-parse', 'android-16.0.0_r4^{commit}').decode().strip() == aosp_revision
             and not git(bionic, 'status', '--porcelain'), 'Modified or unpinned bionic headers')
     generated = ROOT / 'diagnostic-binder-target.cmake'
-    generated.write_bytes(binder_recipe().replace(b'${CMAKE_SOURCE_DIR}', b'${GESHER_SOURCE}'))
+    generated.write_bytes((binder_recipe() + b'\n' + b'\n'.join(dns_recipes().values())).replace(
+        b'${CMAKE_SOURCE_DIR}', b'${GESHER_SOURCE}'))
     output = ROOT / 'diagnostic-build'
     subprocess.run(['cmake', '-G', 'Ninja', '-S', str(ROOT / '.github/ci-diagnostics/runtime-build'), '-B', str(output),
                     '-DCMAKE_TOOLCHAIN_FILE=' + str(SOURCE / 'cmake/toolchain-llvm-mingw.cmake'),
@@ -148,10 +177,20 @@ def build(context):
     subprocess.run(['cmake', '--build', str(output), '--target', *TARGETS, '--verbose'], check=True)
     commands = [entry for entry in json.loads((output / 'compile_commands.json').read_text())
                 if any(target + '.dir' in entry['command'] for target in TARGETS)]
-    require(len([entry for entry in commands if Path(entry['file']).suffix != '.rc']) == 37,
-            'Expected 26 authority C++ +8 admission +3 source-ACL compilations')
+    require(len([entry for entry in commands if Path(entry['file']).suffix != '.rc']) == 39 and len(commands) == 40,
+            'Expected 26 authority C++ +8 admission +3 source-ACL +2 raw-DNS compilations, plus one RC')
+    for target in TARGETS:
+        actual = sorted(str(Path(entry['file']).resolve()) for entry in commands if target + '.dir' in entry['command'])
+        expected = sorted(str((SOURCE / path).resolve()) for path in proof['target_sources'][target])
+        require(actual == expected, 'Actual compiler commands differ from committed target sources: ' + target)
     require(all('GESHER_AUDIO_RENDER_BROKER' not in entry['command'] and 'GESHER_CAMERA_BROKER_HOST' not in entry['command']
                 for entry in commands), 'Inactive media includes were enabled')
+    probe_imports = subprocess.check_output([str(compiler / 'bin/llvm-readobj'), '--coff-imports',
+        str(output / 'raw_dns_probe.exe')], text=True)
+    print(probe_imports, end='', flush=True)
+    require('Format: COFF-x86-64' in probe_imports and not re.search(
+        PE_FORBIDDEN, probe_imports, re.I),
+        'Actual raw DNS caller probe acquired desktop/native-network PE imports')
     supplier = ROOT / 'runtime-component'
     supplier.mkdir()
     executables = {}
@@ -160,9 +199,10 @@ def build(context):
         require(file.is_file(), 'Missing actual component output')
         shutil.copy2(file, supplier / file.name)
         executables[file.name] = dict(sha256=digest(file), size=file.stat().st_size)
-    save('runtime-component/provenance.json', dict(scope='Current authority, standalone admission and NTFS source-ACL fixtures only; no complete current runtime',
+    save('runtime-component/provenance.json', dict(scope='Current authority, standalone admission, NTFS source-ACL and raw-DNS fixtures only; no complete current runtime',
         consumer=context, proof=proof, compiler_asset={key: asset[key] for key in ('id', 'name', 'digest', 'size')},
-        bionic=dict(tag='android-16.0.0_r4', revision=aosp_revision), compile_commands=commands, executables=executables))
+        bionic=dict(tag='android-16.0.0_r4', revision=aosp_revision), compile_commands=commands, executables=executables,
+        raw_dns_probe_imports=dict(text=probe_imports, sha256=hashlib.sha256(probe_imports.encode()).hexdigest())))
     receipts.check_run(context)
     receipts.check_checkout(context)
 
@@ -183,8 +223,40 @@ def historical(attempt):
     return context
 
 
+def read_historical_jobs(context):
+    # This transport exception is restricted to the explicitly retained run.
+    # Producer/source/attempt/artifact selection below stays canonical.
+    expected = dict(repo='palmoni5/gesher', repo_id='1478198422', head_repo='1478198422',
+                    run_id=RUN, head=RETAINED, checkout=RETAINED, workflow='ci')
+    require(all(context.get(key) == value for key, value in expected.items()) and
+            context.get('attempt') in ('1', '2'), 'Wrong fixed historical jobs context')
+    endpoint = f'repos/palmoni5/gesher/actions/runs/{RUN}/attempts/{context["attempt"]}/jobs'
+
+    def snapshot(endpoint):
+        total, rows, seen = None, [], set()
+        for page in range(1, 5):
+            value = receipts.get_json(f'{endpoint}?per_page=25&page={page}')
+            count, items = jobs_api._validated(value, 25)
+            for job in items:
+                identity = job.get('id') if isinstance(job, dict) else None
+                if type(identity) is not int or identity <= 0 or identity in seen:
+                    raise jobs_api.GitHubReadError('Invalid or repeated job identity')
+                seen.add(identity)
+            if total is not None and count != total:
+                raise jobs_api._InventoryChanged('Historical inventory count changed')
+            total = count
+            rows.extend(items)
+            if len(rows) != min(25 * page, total):
+                raise jobs_api._InventoryChanged('Incomplete historical page')
+            if len(rows) == total:
+                return {'total_count': total, 'jobs': rows}
+        raise jobs_api.GitHubReadError('Incomplete historical inventory')
+
+    return jobs_api._consistent_snapshot(endpoint, snapshot)
+
+
 def select(context, specs):
-    jobs = receipts.read_jobs(context)
+    jobs = read_historical_jobs(context) if context['run_id'] == RUN else receipts.read_jobs(context)
     inventory = receipts.read_artifacts(f'repos/{context["repo"]}/actions/runs/{context["run_id"]}/artifacts')
     selected = {}
     for spec in specs:
@@ -214,7 +286,7 @@ def stage(context):
     provenance = json.loads((component / 'provenance.json').read_text())
     require(sorted(path.name for path in component.iterdir()) == sorted(['provenance.json'] + [target + '.exe' for target in TARGETS]),
             'Unexpected component members')
-    require(provenance['consumer'] == context and provenance['proof'] == source_proof(), 'Current component source/context mismatch')
+    require(provenance['consumer'] == context and provenance['proof'] == source_proof(context['checkout']), 'Current component source/context mismatch')
     for name, metadata in provenance['executables'].items():
         file = component / name
         require(metadata == dict(sha256=digest(file), size=file.stat().st_size), 'Component executable bytes changed')

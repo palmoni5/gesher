@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 17eda968e7f27375f7db95b3290c25d7b4d85a41
+          ref: 4a3ba1ca1152bc9be3517a72f366a0dc26c71350
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -28,7 +28,7 @@ jobs:
           ref: a719ab1241f9032a1fa8da22759923b07c948911
           path: producer-source
           persist-credentials: false
-      - name: Build the exact current authority, admission and source ACL fixtures
+      - name: Build exact current authority, admission, source ACL and raw DNS fixtures
         run: python3 .github/ci-diagnostics/runtime_startup.py build
       - name: Upload current component supplier
         uses: actions/upload-artifact@v4
@@ -55,7 +55,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 17eda968e7f27375f7db95b3290c25d7b4d85a41
+          ref: 4a3ba1ca1152bc9be3517a72f366a0dc26c71350
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -76,6 +76,18 @@ jobs:
         shell: pwsh
         run: |
           & .\runtime-component\binder_protected_admission_test.exe 2>&1 | Tee-Object -FilePath native-admission.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise actual INTERNET-only lowbox raw DNS independently
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          & .\runtime-component\binder_protected_admission_test.exe --raw-dns-only 2>&1 | Tee-Object -FilePath raw-dns-admission.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise actual Windows raw DNS transport and cancellation independently
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          & .\runtime-component\raw_dns_transport_test.exe 2>&1 | Tee-Object -FilePath raw-dns-transport.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise actual NTFS source ACL positive and negative controls independently
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
@@ -125,6 +137,8 @@ jobs:
             runtime-component/provenance.json
             native-admission.log
             source-acl.log
+            raw-dns-admission.log
+            raw-dns-transport.log
             cardwake-startup.log
             diagnostic-installer-digests.log
             out/usb-authority-installer.log
