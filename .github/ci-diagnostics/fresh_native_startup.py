@@ -13,9 +13,9 @@ import runtime_startup as old
 from runtime_startup import ROOT, SOURCE, OLD, CURRENT, RETAINED, receipts, require, git, committed, digest, save
 
 FRESH = dict(repo='palmoni5/gesher', repo_id='1478198422', head_repo='1478198422',
-             run_id='47077087622', attempt='1', workflow='ci',
-             head='68b6c2d07f5ffe7e73db1d5c2aaf3201cdb9ce83',
-             checkout='68b6c2d07f5ffe7e73db1d5c2aaf3201cdb9ce83')
+             run_id='47083334868', attempt='1', workflow='ci',
+             head='c9098bbc7ed0ee8a14a4b25118dcd9c8a5db02e0',
+             checkout='c9098bbc7ed0ee8a14a4b25118dcd9c8a5db02e0')
 FORK_ONLY = {
     '.github/ci-diagnostics/canonical-catalog.json': '88ffdac9f721cc0e07210384a02f0eae2d1e88e487e03b46e25c27d3e13149a6',
     '.github/ci-diagnostics/catalog_version.py': '87a5783e3058ab2a686601ae7e1b0cfa2c120a65eb148d2512980f7866c8f8f3',
@@ -36,7 +36,7 @@ def native_selection():
             FRESH['head_repo'], FRESH['repo']) and run['path'] == '.github/workflows/ci.yml'
             and run['event'] == 'workflow_dispatch', 'Wrong fresh native run identity')
     job = receipts.select_producer(FRESH, receipts.read_jobs(FRESH), 'build')
-    require(job['id'] == 144151270102, 'Wrong actual successful fresh native producer')
+    require(job['id'] == 144172909301, 'Wrong actual successful fresh native producer')
     require(any(step.get('conclusion') == 'success' and 'upload' in step.get('name', '').lower()
                 for step in job.get('steps', [])), 'Fresh producer did not upload successfully')
     inventory = receipts.read_artifacts(f'repos/{FRESH["repo"]}/actions/runs/{FRESH["run_id"]}/artifacts')
