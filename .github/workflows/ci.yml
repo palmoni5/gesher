@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: f941134e88356a8a1f48ad1d67b4a89308b118b7
+          ref: 2029439b7c595a7a4da0f08bc965069e4c49725f
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -35,7 +35,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 7ee6c13768600fefd98381f71ff698d525e9996c
+          ref: 54789ad6b7f4ce19129c14707de83ee096419191
           path: native-producer-source
           persist-credentials: false
       - name: Authenticate entire fresh full-native producer before historical Java downloads
