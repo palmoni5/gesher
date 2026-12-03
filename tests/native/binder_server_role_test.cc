@@ -1,6 +1,6 @@
 ﻿// Copyright (C) 2026 The Gesher Authors; SPDX-License-Identifier: Apache-2.0
 // Real Windows tokens and inherited records; not a broker admission fixture.
-#include <gesher/binder_endpoint.h>
+#include "../../compat/posix/include/gesher/binder_endpoint.h"
 #include <userenv.h>
 #include <aclapi.h>
 #include <cstdio>
