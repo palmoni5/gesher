@@ -1,4 +1,4 @@
-﻿name: pr644-runtime-startup-diagnostic
+name: pr644-runtime-startup-diagnostic
 
 on:
   workflow_dispatch:
@@ -8,38 +8,8 @@ permissions:
   actions: read
 
 jobs:
-  build-components:
-    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 55a2a1f761db36c484892f146ed4cb602b7d9269
-          path: diagnostic-source
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: a719ab1241f9032a1fa8da22759923b07c948911
-          path: producer-source
-          persist-credentials: false
-      - name: Build exact current authority, admission, source ACL and raw DNS fixtures
-        run: python3 .github/ci-diagnostics/runtime_startup.py build
-      - name: Upload current component supplier
-        uses: actions/upload-artifact@v4
-        with:
-          name: pr644-current-runtime-components
-          path: runtime-component/
-          if-no-files-found: error
-
   runtime:
     name: runtime / ${{ matrix.os }}
-    needs: build-components
     if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-startup-diagnostics'
     strategy:
       fail-fast: false
@@ -55,7 +25,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 55a2a1f761db36c484892f146ed4cb602b7d9269
+          ref: f941134e88356a8a1f48ad1d67b4a89308b118b7
           path: diagnostic-source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -63,48 +33,57 @@ jobs:
           ref: a719ab1241f9032a1fa8da22759923b07c948911
           path: producer-source
           persist-credentials: false
-      - name: Authenticate current five native component executables before any historical download
+      - uses: actions/checkout@v4
+        with:
+          ref: 7ee6c13768600fefd98381f71ff698d525e9996c
+          path: native-producer-source
+          persist-credentials: false
+      - name: Authenticate entire fresh full-native producer before historical Java downloads
         id: current
         shell: pwsh
         run: |
-          python tools/ci/wait_for_job.py --job build-components --timeout 180 --interval 5
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python .github/ci-diagnostics/runtime_startup.py stage-current
+          python .github/ci-diagnostics/fresh_native_startup.py stage-current
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise actual native admission with selected child stderr
         if: ${{ !cancelled() && steps.current.outcome == 'success' }}
         shell: pwsh
         run: |
-          & .\runtime-component\binder_protected_admission_test.exe 2>&1 | Tee-Object -FilePath native-admission.log
+          & .\retained-suppliers\windows_x64\binder_protected_admission_test.exe 2>&1 | Tee-Object -FilePath native-admission.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise actual default-OFF and opted-in native cohost network policy independently
+        if: ${{ !cancelled() && steps.current.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          & .\retained-suppliers\windows_x64\binder_protected_admission_test.exe --cohost-native-network-only 2>&1 | Tee-Object -FilePath cohost-network.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise actual INTERNET-only lowbox raw DNS independently
         if: ${{ !cancelled() && steps.current.outcome == 'success' }}
         shell: pwsh
         run: |
-          & .\runtime-component\binder_protected_admission_test.exe --raw-dns-only 2>&1 | Tee-Object -FilePath raw-dns-admission.log
+          & .\retained-suppliers\windows_x64\binder_protected_admission_test.exe --raw-dns-only 2>&1 | Tee-Object -FilePath raw-dns-admission.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise actual Windows raw DNS transport and cancellation independently
         if: ${{ !cancelled() && steps.current.outcome == 'success' }}
         shell: pwsh
         run: |
-          & .\runtime-component\raw_dns_transport_test.exe 2>&1 | Tee-Object -FilePath raw-dns-transport.log
+          & .\retained-suppliers\windows_x64\raw_dns_transport_test.exe 2>&1 | Tee-Object -FilePath raw-dns-transport.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise actual NTFS source ACL positive and negative controls independently
         if: ${{ !cancelled() && steps.current.outcome == 'success' }}
         shell: pwsh
         run: |
-          & .\runtime-component\private_system_view_acl_test.exe 2>&1 | Tee-Object -FilePath source-acl.log
+          & .\retained-suppliers\windows_x64\private_system_view_acl_test.exe 2>&1 | Tee-Object -FilePath source-acl.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Upload early current-only native diagnostic receipts
+      - name: Upload early fresh-native-only diagnostic receipts
         if: ${{ always() && steps.current.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
-          name: pr644-current-native-diagnostics-${{ matrix.os }}
+          name: pr644-fresh-native-diagnostics-${{ matrix.os }}
           if-no-files-found: error
           path: |
             startup-current-component-context.json
-            runtime-component/provenance.json
             native-admission.log
+            cohost-network.log
             raw-dns-admission.log
             raw-dns-transport.log
             source-acl.log
@@ -113,9 +92,9 @@ jobs:
         if: ${{ !cancelled() && steps.current.outcome == 'success' }}
         shell: pwsh
         run: |
-          python .github/ci-diagnostics/runtime_startup.py stage-historical
+          python .github/ci-diagnostics/fresh_native_startup.py stage-historical
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Assemble retained bytes and explicitly replace only the authority component
+      - name: Assemble fresh full native and honestly owned retained Java suppliers
         id: assemble
         if: ${{ !cancelled() && steps.historical.outcome == 'success' }}
         shell: pwsh
@@ -124,7 +103,7 @@ jobs:
             python tools/surface/assemble-artifacts.py --source "retained-suppliers/$owner" --destination dist --ledger retained-owners.json --owner $owner
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          python .github/ci-diagnostics/runtime_startup.py overlay
+          python .github/ci-diagnostics/fresh_native_startup.py verify-assembly
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compile a fresh mixed-runtime diagnostic installer with the actual authority digest
         id: installer
@@ -148,15 +127,15 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pr644-startup-diagnostic-${{ matrix.os }}
+          name: pr644-fresh-native-startup-diagnostic-${{ matrix.os }}
           if-no-files-found: error
           path: |
             startup-current-component-context.json
             startup-component-context.json
-            startup-authority-overlay.json
+            startup-fresh-native-assembly.json
             retained-owners.json
-            runtime-component/provenance.json
             native-admission.log
+            cohost-network.log
             source-acl.log
             raw-dns-admission.log
             raw-dns-transport.log
