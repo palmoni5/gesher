@@ -23,13 +23,13 @@ size_t LocalPairEndpointCountForFixture();
 #endif
 """
 TARGET_FILE = 'compat/usb_storage/CMakeLists.txt'
-HELPER_SOURCE = '274486152fbe5822a4a59da70b9be394665b8c18'
+HELPER_SOURCE = '417a75721f153ad0b139e9009183369b3538cb2a'
 RESOURCE_RECIPE = 'cmake/aosp/servicemanager.cmake'
-RESOURCE_TARGET_BLOCK = '# Read-only cross-package APK resources use the production broker/rooted APIs.\n# This host fixture has no ART dependency; actual widget inflation remains an ART gate.\nadd_executable(package_resources_broker_test EXCLUDE_FROM_ALL\n  ${CMAKE_SOURCE_DIR}/tests/native/package_resources_broker_test.cc\n  ${CMAKE_SOURCE_DIR}/compat/posix/src/rooted_storage.cc\n  ${CMAKE_SOURCE_DIR}/compat/posix/src/internal.cc)\ntarget_include_directories(package_resources_broker_test PRIVATE ${CMAKE_SOURCE_DIR}/compat/posix/include)\ntarget_compile_options(package_resources_broker_test PRIVATE -Wall -Wextra -Werror -fexceptions\n  -ffunction-sections -fdata-sections)\ntarget_link_options(package_resources_broker_test PRIVATE -Wl,--gc-sections)\ntarget_link_libraries(package_resources_broker_test PRIVATE bcrypt advapi32)\n\n'
+RESOURCE_TARGET_BLOCK = '# Read-only cross-package APK resources use the production broker/rooted APIs.\n# This host fixture has no ART dependency; actual widget inflation remains an ART gate.\nadd_executable(package_resources_broker_test EXCLUDE_FROM_ALL\n  ${CMAKE_SOURCE_DIR}/tests/native/package_resources_broker_test.cc\n  ${CMAKE_SOURCE_DIR}/compat/posix/src/rooted_storage.cc\n  ${CMAKE_SOURCE_DIR}/compat/posix/src/internal.cc)\ntarget_include_directories(package_resources_broker_test PRIVATE ${CMAKE_SOURCE_DIR}/compat/posix/include)\ntarget_compile_options(package_resources_broker_test PRIVATE -Wall -Wextra -Werror -fexceptions\n  -ffunction-sections -fdata-sections)\ntarget_link_options(package_resources_broker_test PRIVATE -Wl,--gc-sections)\nset_target_properties(package_resources_broker_test PROPERTIES LINK_LIBRARIES "bcrypt;advapi32")\n\n'
 LEGACY_DNS_TARGET_BLOCK = 'add_executable(binder_legacy_name_resolution_test EXCLUDE_FROM_ALL\n  ${CMAKE_SOURCE_DIR}/tests/native/binder_legacy_name_resolution_test.cc\n  ${CMAKE_SOURCE_DIR}/compat/binder/brokered_network.cc\n  ${CMAKE_SOURCE_DIR}/compat/binder/loopback_relay.cc\n  ${CMAKE_SOURCE_DIR}/compat/framework/app_container.cc)\ntarget_compile_options(binder_legacy_name_resolution_test PRIVATE -Wall -Wextra -Werror -fexceptions\n  "SHELL:-idirafter ${_uapi}")\ntarget_link_options(binder_legacy_name_resolution_test PRIVATE -municode)\ntarget_link_libraries(binder_legacy_name_resolution_test PRIVATE bcrypt advapi32 ole32 shell32 uuid ws2_32)\n\n'
 NEW_SOURCE_FILES = {
-    'compat/binder/package_resources_broker.h': '42f288620af33002c4765518e7ef224546d2abbe98da242a34ccc1e944a9fd0c',
-    'tests/native/package_resources_broker_test.cc': '32cdea9d3426f55779f0174d248729645509cd2a0ec45cbacdbc046e131ab321',
+    'compat/binder/package_resources_broker.h': '25c607ff8f048cb629432ae495fda682d054ecdd23bc1e9aac319089230c4376',
+    'tests/native/package_resources_broker_test.cc': '5755ac1b81f4ed176726397c52c02f7120631521053e2ec726129ab5ca6598a7',
 }
 LLVM_ARCHIVE_SHA256 = '5f9c6ed95b2d4bdb2869a488c5fd5857fbdabcf288a0aa3eb1da43f6a08d8ab4'
 # Exact reviewed WFP enumeration/type and user/package-intersection repairs, with kernel controls.
