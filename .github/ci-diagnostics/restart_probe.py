@@ -23,6 +23,15 @@ additional = r'''
         if ($LASTEXITCODE -ne 0) { $observedFailures += "Player actual APK launch failed: $launchedPlayer" }
         else { Write-Output "OBSERVED Player actual APK launch: $launchedPlayer" }
     }
+    $realmLogs = Join-Path $privateRoot (([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) + '\desktop-e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\logs')
+    Get-ChildItem -LiteralPath $realmLogs -File -Filter '*.log' | Where-Object { $_.Name -eq 'system_server.log' -or $_.Name -like 'com.brouken.player.*.log' } | ForEach-Object {
+        Write-Output ('PRE_RESTART_REAL_LOG ' + $_.Name)
+        Get-Content -LiteralPath $_.FullName -Tail 220
+    }
+    $lateSource = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Gesher\data'
+    if (Test-Path -LiteralPath $lateSource) { throw 'Refusing to modify an existing late desktop data source' }
+    [void][IO.Directory]::CreateDirectory($lateSource)
+    [IO.File]::WriteAllText((Join-Path $lateSource 'late-public-metadata.txt'), 'Explicit isolated late desktop metadata observation')
     $stopped = & $nativeClient shutdown 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { $observedFailures += "Persistent shutdown failed: $stopped" }
     $restarted = & $nativeClient start 2>&1 | Out-String
