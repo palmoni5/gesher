@@ -264,7 +264,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 840a0b6e6fafabce929613e1b191aa3b7d3facf3
+          ref: 6df4d5a92b377a0295cea8b373feb7d02f32095c
           path: native-producer-source
           persist-credentials: false
       - name: Authenticate entire fresh full-native producer before historical Java downloads
@@ -334,7 +334,7 @@ jobs:
           }
           python .github/ci-diagnostics/fresh_native_startup.py verify-assembly
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Authenticate and record the explicit current authority overlay
+      - name: Verify complete current native bytes without any component replacement
         id: overlay
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
         shell: pwsh
