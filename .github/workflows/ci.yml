@@ -30,6 +30,13 @@ jobs:
           if errorlevel 1 exit /b 1
           python tools/test_binder_server_role.py --cxx cl
           if errorlevel 1 exit /b 1
+      - name: Exact historical guard must reproduce lowbox authorization defect
+        shell: cmd
+        run: |
+          git fetch --no-tags --depth=1 origin 1489831ceea465d8508c3f667e8f5257b407c048
+          if errorlevel 1 exit /b 1
+          python tools/test_binder_server_role.py --cxx cl --source-ref 1489831ceea465d8508c3f667e8f5257b407c048 --expect-rejection-failure
+          if errorlevel 1 exit /b 1
       - name: Exercise production archive assertions under runner and SYSTEM
         shell: cmd
         run: python tools/test_legacy_keystore_archive.py --cxx cl --system
