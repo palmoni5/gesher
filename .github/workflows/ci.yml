@@ -162,14 +162,27 @@ jobs:
           & $iscc /Qp "/DBuildDir=$PWD\dist" /DAppVersion=0.0.0 "/DFilesystemToolsDir=$PWD\retained-suppliers\filesystem_tools\filesystem-tools" "/O$PWD\diagnostic-installer" diagnostic-source\tools\package\gesher-usb-broker.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem diagnostic-installer -File | ForEach-Object { Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256 } | Format-List | Out-File diagnostic-installer-digests.log
-      - name: Run genuine original CardWake startup and retain the exact ACL phase
+      - uses: actions/checkout@v4
         if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        with:
+          ref: 27750bc99d89d22c4af37289c4ae11804539a9cd
+          path: reinstall-fixture
+          persist-credentials: false
+      - name: Authenticate the exact independently updated reinstall fixture
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        id: fixture
+        shell: pwsh
+        run: |
+          python .github/ci-diagnostics/reinstall_fixture.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run genuine original CardWake startup and retain the exact ACL phase
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         shell: pwsh
         run: |
           $apk = Join-Path $env:RUNNER_TEMP 'cardwake-otg-root-v1.1.1-release.apk'
           Invoke-WebRequest -Uri 'https://github.com/jcool-j/cardwake-otg-root/releases/download/v1.1.1/cardwake-otg-root-v1.1.1-release.apk' -OutFile $apk
           if ((Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd0afc9864ab0dd1305537cc0f7e2e8e127c11a31cecb012a1e18e210eaf2b313') { throw 'Original CardWake APK digest mismatch' }
-          diagnostic-source/tests/windows/shell/UsbAuthorityInstaller.ps1 -Setup "$PWD/diagnostic-installer/gesher-usb-broker-setup-0.0.0.exe" -BrokerImage "$PWD/dist/gesher-usb-authority.exe" -CardWakeApk $apk *>&1 | Tee-Object -FilePath cardwake-startup.log
+          reinstall-fixture/tests/windows/shell/UsbAuthorityInstaller.ps1 -Setup "$PWD/diagnostic-installer/gesher-usb-broker-setup-0.0.0.exe" -BrokerImage "$PWD/dist/gesher-usb-authority.exe" -CardWakeApk $apk *>&1 | Tee-Object -FilePath cardwake-startup.log
       - name: Upload mixed-runtime evidence with original and current contexts
         if: always()
         uses: actions/upload-artifact@v4
@@ -181,6 +194,7 @@ jobs:
             startup-component-context.json
             startup-fresh-native-assembly.json
             startup-authority-overlay.json
+            startup-reinstall-fixture.json
             retained-owners.json
             native-admission.log
             cohost-network.log
