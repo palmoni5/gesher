@@ -1,6 +1,7 @@
-"""Fork-only original14 Web3 baseline: original runtime, one fixture-input fix.
-No compiler, native overlay, query hook or native-network opt-in is used.
-Historical suppliers retain their real original attempt/source identities.
+"""Fork-only original14 Web3 component: retained runtime, fresh fixture APK.
+Fresh fixture Java, packaged native assets and read-only token diagnostics are
+separate from the unchanged historical runtime and its original supplier ledger.
+No runtime overlay, query hook or native-network opt-in is used.
 """
 import hashlib
 import json
@@ -13,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/ci'))
 import artifact_receipt as receipts
 RETAINED = 'a719ab1241f9032a1fa8da22759923b07c948911'
-SOURCE = '78bc3097cb79b4725e0851d35358bd790bb83ec9'
+SOURCE = 'd0f24b23729d49cb26eb8e13fafd23dffd369d58'
 RUN = '47016710811'
 OLD_TREE = ROOT / 'producer-source'
 NEW_TREE = ROOT / 'diagnostic-source'
@@ -26,7 +27,17 @@ ATTEMPTS = {'windows-x64':1, 'native-libs':1, 'graphics':1, 'angle':1, 'arm64':1
  'framework':2, 'boot-image':2, 'media':2, 'exec':2, 'webview':2}
 PRODUCER = dict(repo='palmoni5/gesher', repo_id='1478198422', head_repo='1478198422',
  run_id=RUN, attempt='1', head=RETAINED, checkout=RETAINED, workflow='ci')
-SCOPE = 'Original14 Web3 component baseline only: retained complete runtime plus one fixture-input correction; no latest runtime/installed/native-network feature qualification'
+SCOPE = 'Original14 Web3 component only: fresh pinned fixture Java/APK plus native-assets packaging and read-only token diagnostics on retained complete runtime; no latest runtime/installed/native-network feature qualification'
+FIXTURE_FILES = {
+ 'tests/apps/web3app/java/com/gesher/web3app/BindingActivity.java': '1c943ba5635c3f578897a91cb93d12eb05d760f8eea72ae5558176c6b9031329',
+ 'tests/apps/web3app/java/com/gesher/web3app/NetActivity.java': '2fac9323b6dd6bb1ef242d5ea07147575a2b303829898ab3e273d724072b3c9e',
+ TRACK: '7d9334ddb7ac2a3a86a58e4708408d052513ec7f02848e8a5af967fcc1c3d082',
+ 'tests/windows/web3/NativeNetworkEvidence.ps1': '2df7f8c28315856db418984b24fffdfada6f44d409b7edf3e90ad07f17a8988f',
+ 'tests/windows/web3/package_native_assets.py': 'e39801818812435f3021ac1e106f56aa016223ab84ada172b43f43a4cdc2a090',
+ 'tests/windows/web3/test_package_native_assets.py': '5827f23aa9da08674c08226ec44e7be3de5556f15dcbeec6e3becd0cfe1cae1c',
+}
+CURRENT_WINDOWS = (TRACK, 'tests/windows/web3/NativeNetworkEvidence.ps1',
+                   'tests/windows/web3/package_native_assets.py')
 def require(value,message):
     if not value: raise RuntimeError(message)
 def git(tree,*args):
@@ -125,29 +136,75 @@ def source_proof(consumer):
     for tree,revision in ((OLD_TREE,RETAINED),(NEW_TREE,SOURCE)):
         require(git(tree,'rev-parse','HEAD').decode().strip()==revision and
                 not git(tree,'status','--porcelain','--untracked-files=no'),'Wrong/modified secondary source')
-    require(not git(ROOT,'diff','--name-only',RETAINED,SOURCE,'--','app','assets/webview-auth-extension',
-        'tests/apps/web3app','tests/windows/web3','tests/windows/webview','tests/windows/helpers',
-        'tests/windows/run-web3-query-component.ps1','tools/package/gesher-control-panel.ps1'),
-        'Web3 app/compiler inputs/original harness dependencies changed')
+    # These are runtime Java/framework/boot inputs, not the separately rebuilt
+    # test APK. Native authority diagnostics are intentionally NOT qualified here.
+    unchanged = ('app', 'assets', 'patches', 'tools/boot-image',
+        'cmake/aosp/framework.cmake', 'tests/windows/webview', 'tests/windows/helpers',
+        'tests/windows/run-web3-query-component.ps1', 'tools/package/gesher-control-panel.ps1')
+    require(not git(ROOT,'diff','--name-only',RETAINED,SOURCE,'--',*unchanged),
+        'Retained runtime Java/framework/boot or original fixture dependency changed')
+    changed = set(git(ROOT,'diff','--name-only',RETAINED,SOURCE,'--',
+        'tests/apps/web3app','tests/windows/web3',TRACK).decode().splitlines())
+    require(changed == set(FIXTURE_FILES), 'Unexpected fixture source changes')
+    for path, expected in FIXTURE_FILES.items():
+        require(hashlib.sha256(committed(NEW_TREE,SOURCE,path)).hexdigest() == expected,
+                'Reviewed fixture source bytes changed: '+path)
+    # Full reviewed track bytes pin all original14 criteria/deadlines/consent
+    # checks, plus only the declared packaging and diagnostic changes. No old
+    # two-block-only assertion is applicable to this deliberately fresh fixture.
+    fixture_files = {}
+    for path in git(NEW_TREE,'ls-tree','-r','--name-only',SOURCE,'--','tests/apps/web3app').decode().splitlines():
+        file = NEW_TREE/path
+        require(file.is_file() and not file.is_symlink(), 'Linked/missing current fixture source: '+path)
+        fixture_files[path] = hashlib.sha256(committed(NEW_TREE,SOURCE,path)).hexdigest()
     policy={}
     for path in POLICY:
         raw=committed(OLD_TREE,RETAINED,path)
         require(raw==committed(ROOT,consumer['checkout'],path),'Acceptance policy changed: '+path)
         policy[path]=hashlib.sha256(raw).hexdigest()
-    old,new=committed(OLD_TREE,RETAINED,TRACK),committed(NEW_TREE,SOURCE,TRACK)
-    additions=(b"# The persistent fixture device inherits the first launcher's environment.\n"
-       b'# Later Web3Run environment changes cannot supply its native fixture path.\n'
-       b'$savedWeb3Native = $env:GESHER_WEB3_NATIVE\n'
-       b"$env:GESHER_WEB3_NATIVE = NoDrive ([IO.Path]::GetFullPath((Join-Path $Dir 'web3_network.so')))\n",
-       b'  if ($null -eq $savedWeb3Native) { Remove-Item Env:GESHER_WEB3_NATIVE -ErrorAction SilentlyContinue }\n'
-       b'  else { $env:GESHER_WEB3_NATIVE = $savedWeb3Native }\n')
-    stripped=new
-    for addition in additions:
-        require(stripped.count(addition)==1,'Expected exact preboot fixture environment correction')
-        stripped=stripped.replace(addition,b'',1)
-    require(stripped==old,'Track differs beyond preboot fixture environment correction')
-    return dict(retained_source=RETAINED,fixture_source=SOURCE,unchanged_app_and_dependencies=True,
-        policy_sha256=policy,old_track_sha256=hashlib.sha256(old).hexdigest(),track_sha256=hashlib.sha256(new).hexdigest())
+    return dict(retained_source=RETAINED,fixture_source=SOURCE,unchanged_runtime_inputs=unchanged,
+        declared_fixture_changes=FIXTURE_FILES,fixture_files=fixture_files,policy_sha256=policy,
+        old_track_sha256=hashlib.sha256(committed(OLD_TREE,RETAINED,TRACK)).hexdigest(),
+        track_sha256=FIXTURE_FILES[TRACK])
+
+def receive_fresh_fixture(consumer, proof):
+    specs = [dict(name='web3-native-fixture-apk', producer='build-fixture')]
+    selected = select(consumer,specs)['web3-native-fixture-apk']
+    destination = ROOT/'fresh-fixture'
+    require(not destination.exists(), 'Fresh fixture destination already exists')
+    receipts.download(selected[1],destination)
+    again = select(consumer,specs)['web3-native-fixture-apk']
+    require(receipts.supplier_identity(selected) == receipts.supplier_identity(again),
+            'Fresh current-run fixture supplier changed during download')
+    receipts.check_run(consumer)
+    receipts.receipt(consumer,selected[1],selected[0])
+    require({path.name for path in destination.iterdir()} == {'web3app.apk','web3-fixture-role.json'} and
+            all(path.is_file() and not path.is_symlink() for path in destination.iterdir()),
+            'Unexpected fresh fixture artifact layout')
+    role = json.loads((destination/'web3-fixture-role.json').read_text(encoding='utf-8'))
+    require(role.get('schema') == 1 and role.get('role') == 'fresh-web3-fixture-apk' and
+            role.get('context') == consumer and role.get('fixture_source') == SOURCE,
+            'Fresh fixture source/current-run identity mismatch')
+    require(role.get('retained_context') == historical(2), 'Wrong retained compiler context')
+    compiler_specs = [dict(name=name,producer='framework / framework')
+                      for name in ('framework-classes','framework')]
+    compiler_suppliers = select(role['retained_context'],compiler_specs)
+    require(all(pair[0]['id'] == 143965687671 for pair in compiler_suppliers.values()) and
+            role.get('retained_suppliers') == {name:list(receipts.supplier_identity(pair))
+                                               for name,pair in compiler_suppliers.items()},
+            'Fresh fixture retained compiler supplier mismatch')
+    # The producer uses the same six acceptance modules plus the same complete
+    # pinned Java/resources/assets recipe closure; do not infer these from its label.
+    producer_policy = {name:proof['policy_sha256'][name] for name in POLICY
+                       if name not in (MANIFEST,'tools/surface/assemble-artifacts.py')}
+    require(role.get('source_proof') == dict(policy_sha256=producer_policy,
+            fixture_files=proof['fixture_files']), 'Fresh fixture compiler source proof mismatch')
+    apk = destination/'web3app.apk'
+    expected_output = dict(path='fixture-output/web3app.apk',size=apk.stat().st_size,sha256=sha(apk))
+    require(role.get('output') == expected_output, 'Fresh APK differs from producer byte proof')
+    return dict(supplier=receipts.supplier_identity(selected),role=role,
+        downloaded_apk=dict(path=str(apk.relative_to(ROOT)),size=apk.stat().st_size,sha256=sha(apk)),
+        role_sha256=sha(destination/'web3-fixture-role.json'))
 
 def main():
     require(os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('GITHUB_REPOSITORY')=='palmoni5/gesher'
@@ -161,6 +218,7 @@ def main():
     receipts.check_run(consumer)
     require(not git(ROOT,'status','--porcelain','--untracked-files=no'),'Modified consumer sources')
     proof=source_proof(consumer)
+    fresh_fixture=receive_fresh_fixture(consumer,proof)
     specs=[s for s in receipts.batch_manifest(committed(OLD_TREE,RETAINED,MANIFEST)) if s['name']!='web3-query-hook']
     require({s['name'] for s in specs}==set(ATTEMPTS),'Unexpected ordinary supplier roles')
     suppliers,contexts={},{}
@@ -180,6 +238,15 @@ def main():
             str(ROOT/'retained-suppliers'/spec['destination']),'--destination','dist',
             '--ledger','retained-owners.json','--owner',spec['destination']],check=True)
     native_role=verify_old_vm(ROOT/'dist',ROOT/'retained-suppliers/windows_x64')
+    retained_apk=ROOT/'dist/web3app.apk'
+    require(retained_apk.is_file() and not retained_apk.is_symlink(), 'Missing original retained APK')
+    retained_apk_record=dict(path='dist/web3app.apk',size=retained_apk.stat().st_size,sha256=sha(retained_apk))
+    retained_ledger_sha256=sha(ROOT/'retained-owners.json')
+    retained_native_inputs={}
+    for name in ('web3_network.so','web3_network_arm64.so'):
+        path=ROOT/'dist'/name
+        require(path.is_file() and not path.is_symlink(),'Missing original native fixture input: '+name)
+        retained_native_inputs[name]=dict(path='dist/'+name,size=path.stat().st_size,sha256=sha(path))
     fixture=ROOT/'baseline-fixture'
     # Copy only tracked, unchanged old fixture files; do not follow a link or
     # import an incidental untracked file from the secondary checkout.
@@ -189,21 +256,83 @@ def main():
         target=fixture/path
         target.parent.mkdir(parents=True,exist_ok=True)
         shutil.copy2(source,target)
-    (fixture/TRACK).write_bytes(committed(NEW_TREE,SOURCE,TRACK))
+    for path in CURRENT_WINDOWS:
+        source=NEW_TREE/path
+        require(source.is_file() and not source.is_symlink(),'Linked/missing current fixture file: '+path)
+        target=fixture/path
+        target.parent.mkdir(parents=True,exist_ok=True)
+        target.write_bytes(committed(NEW_TREE,SOURCE,path))
     panel=fixture/'tools/package/gesher-control-panel.ps1'
     panel.parent.mkdir(parents=True)
     panel.write_bytes(committed(OLD_TREE,RETAINED,'tools/package/gesher-control-panel.ps1'))
     original=committed(OLD_TREE,RETAINED,'tests/windows/run-web3-query-component.ps1')
     setup=original[:original.index(b'# A separate negative control explicitly executes')]
+    parameter=b"param([Parameter(Mandatory)][string] $Dir, [string] $RuntimeExe = '')"
+    require(setup.count(parameter)==1,'Original runner parameter boundary changed')
+    setup=setup.replace(parameter,parameter[:-1]+b', [Parameter(Mandatory)][string] $FixtureApk)',1)
     start=original.index(b'# Execute the original14 real Web3 cases')
     end=original.index(b'$originalFailed = $failed',start)
-    runner=setup+original[start:end]+b'\nWrite-Host "WEB3_BASELINE original14 failures=$failed; ordinary retained runtime, native-network option OFF"\nif ($failed) { exit 1 }\n'
+    cases=original[start:end]
+    invocation=b'. "$PSScriptRoot/tracks/54-web3.ps1" -Web3RuntimeExe $RuntimeExe'
+    require(cases.count(invocation)==1,'Original14 track invocation changed')
+    cases=cases.replace(invocation,invocation+b' -Web3FixtureApk $FixtureApk',1)
+    integrity=r'''
+# Component evidence after the unchanged original14 teardown; no acceptance
+# timer or consent changes. Inputs retain their distinct historical/current roles.
+$component = Get-Content -LiteralPath 'web3-baseline-context.json' -Raw | ConvertFrom-Json
+function Require-Web3Bytes([string] $Path, $Expected) {
+  $item = Get-Item -LiteralPath $Path -ErrorAction Stop
+  $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($item.Length -ne $Expected.size -or $actual -ne $Expected.sha256) {
+    throw "Web3 component input/output bytes changed: $Path"
+  }
+  return @{ path = $item.FullName; size = $item.Length; sha256 = $actual }
+}
+$oldApk = Require-Web3Bytes (Join-Path $Dir 'web3app.apk') $component.retained_apk
+$freshApk = Require-Web3Bytes $FixtureApk $component.fresh_fixture.downloaded_apk
+if ((Get-FileHash -LiteralPath 'retained-owners.json' -Algorithm SHA256).Hash.ToLowerInvariant() -ne $component.retained_ledger_sha256) {
+  throw 'Original retained runtime owner ledger changed'
+}
+$derivedRecords = @(Get-ChildItem -Path (Join-Path $root 'web3-native-fixture-*/native-assets.json') -File)
+if ($derivedRecords.Count -ne 1) { throw 'Missing or ambiguous derived native fixture evidence' }
+$derived = Get-Content -LiteralPath $derivedRecords[0].FullName -Raw | ConvertFrom-Json
+if ($derived.kind -ne 'derived-web3-native-fixture' -or $derived.publication -ne 'published' -or
+    $derived.inputs.Count -ne 3 -or $derived.inputs[0].sha256 -ne $freshApk.sha256) {
+  throw 'Derived APK does not identify the separately accepted fresh fixture input'
+}
+$x86 = Require-Web3Bytes (Join-Path $Dir 'web3_network.so') $component.retained_native_inputs.'web3_network.so'
+$arm64 = Require-Web3Bytes (Join-Path $Dir 'web3_network_arm64.so') $component.retained_native_inputs.'web3_network_arm64.so'
+if ($derived.inputs[1].sha256 -ne $x86.sha256 -or $derived.inputs[2].sha256 -ne $arm64.sha256) {
+  throw 'Derived native assets differ from accepted retained native inputs'
+}
+$derivedApk = Require-Web3Bytes $derived.output.path $derived.output
+@{ scope = $component.scope; original14_failures = $failed; retained_apk = $oldApk;
+   retained_ledger_sha256 = $component.retained_ledger_sha256; fresh_apk = $freshApk;
+   derived_apk = $derivedApk; native_assets_record = $derivedRecords[0].FullName;
+   native_assets_record_sha256 = (Get-FileHash -LiteralPath $derivedRecords[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+} | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath 'web3-baseline-runtime-evidence.json' -Encoding utf8
+Write-Host "WEB3_BASELINE original14 failures=$failed; fresh fixture APK on ordinary retained runtime, native-network option OFF; component-only"
+if ($failed) { exit 1 }
+'''.encode()
+    runner=setup+cases+integrity
     (fixture/'tests/windows/run-original14.ps1').write_bytes(runner)
+    require(source_proof(consumer)==proof,'Pinned source proof changed during preparation')
+    again=select(consumer,[dict(name='web3-native-fixture-apk',producer='build-fixture')])['web3-native-fixture-apk']
+    require(list(receipts.supplier_identity(again))==list(fresh_fixture['supplier']),
+            'Fresh fixture metadata changed before execution')
+    require(sha(ROOT/'fresh-fixture/web3app.apk')==fresh_fixture['downloaded_apk']['sha256'] and
+            sha(retained_apk)==retained_apk_record['sha256'] and
+            sha(ROOT/'retained-owners.json')==retained_ledger_sha256,
+            'Component input bytes changed before execution')
     receipts.check_run(consumer)
     receipts.check_checkout(consumer)
     evidence=dict(scope=SCOPE,consumer=consumer,source_proof=proof,retained_contexts=contexts,
         retained_suppliers=suppliers,ordinary_native_role=native_role,
+        retained_apk=retained_apk_record,retained_ledger_sha256=retained_ledger_sha256,
+        retained_native_inputs=retained_native_inputs,
+        fresh_fixture=fresh_fixture,
         original14_setup_sha256=hashlib.sha256(setup).hexdigest(),
+        original14_cases_sha256=hashlib.sha256(cases).hexdigest(),
         original14_runner_sha256=hashlib.sha256(runner).hexdigest(),native_network_option='OFF')
     (ROOT/'web3-baseline-context.json').write_text(json.dumps(evidence,indent=2)+'\n')
     print('WEB3_BASELINE_CONTEXT '+json.dumps(evidence,sort_keys=True),flush=True)

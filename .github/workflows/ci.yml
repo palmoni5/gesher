@@ -8,8 +8,51 @@ permissions:
   actions: read
 
 jobs:
+  build-fixture:
+    name: build-fixture
+    if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-web3-baseline'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          ref: a719ab1241f9032a1fa8da22759923b07c948911
+          path: producer-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d0f24b23729d49cb26eb8e13fafd23dffd369d58
+          path: fixture-source
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21.0.13'
+      - name: Build only current Web3 fixture Java against authenticated original classes
+        run: python .github/ci-diagnostics/build_web3_fixture.py
+      - name: Upload fresh current-run fixture APK role
+        uses: actions/upload-artifact@v4
+        with:
+          name: web3-native-fixture-apk
+          path: fixture-output/
+          if-no-files-found: error
+      - name: Preserve actual compiler diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web3-native-fixture-build-log
+          path: web3-fixture-build.log
+          if-no-files-found: ignore
+
   baseline:
     name: baseline / ${{ matrix.os }}
+    needs: build-fixture
     if: github.repository == 'palmoni5/gesher' && github.ref == 'refs/heads/codex/ci-pr644-web3-baseline'
     strategy:
       fail-fast: false
@@ -31,10 +74,10 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 78bc3097cb79b4725e0851d35358bd790bb83ec9
+          ref: d0f24b23729d49cb26eb8e13fafd23dffd369d58
           path: diagnostic-source
           persist-credentials: false
-      - name: Authenticate original complete runtime and the one fixture correction
+      - name: Authenticate retained runtime and separate fresh fixture APK
         shell: pwsh
         run: |
           if ($env:GESHER_COHOST_NATIVE_NETWORK) { throw 'Baseline native-network opt-in must be absent' }
@@ -44,7 +87,7 @@ jobs:
         shell: pwsh
         run: |
           if ($env:GESHER_COHOST_NATIVE_NETWORK) { throw 'Baseline native-network opt-in must be absent' }
-          pwsh -NoProfile -File baseline-fixture/tests/windows/run-original14.ps1 -Dir "$PWD/dist" -RuntimeExe "$PWD/dist/dalvikvm.exe" *>&1 | Tee-Object -FilePath web3-baseline-results.txt
+          pwsh -NoProfile -File baseline-fixture/tests/windows/run-original14.ps1 -Dir "$PWD/dist" -RuntimeExe "$PWD/dist/dalvikvm.exe" -FixtureApk "$PWD/fresh-fixture/web3app.apk" *>&1 | Tee-Object -FilePath web3-baseline-results.txt
           exit $LASTEXITCODE
       - name: Preserve explicitly scoped baseline evidence
         if: always()
@@ -54,9 +97,12 @@ jobs:
           if-no-files-found: error
           path: |
             web3-baseline-context.json
+            web3-baseline-runtime-evidence.json
             retained-owners.json
             web3-baseline-results.txt
             ${{ runner.temp }}/web3-query-component-${{ github.run_id }}/*.log
             ${{ runner.temp }}/web3-query-component-${{ github.run_id }}/logs/**
             ${{ runner.temp }}/web3-query-component-${{ github.run_id }}/logs-web3/**
+            ${{ runner.temp }}/web3-query-component-${{ github.run_id }}/web3-native-fixture-*/native-assets.json
+            fresh-fixture/web3-fixture-role.json
             ${{ runner.temp }}/web3-*.log
