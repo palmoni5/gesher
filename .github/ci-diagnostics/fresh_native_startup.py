@@ -25,9 +25,10 @@ FORK_ONLY = {
     'tools/ci/test_cache_policy.py': '2f0c7d15572f385cc1cbab93ad3581bbcfb2fa1bd37689afd7d5f964ef1a51b5',
 }
 NATIVE = ROOT / 'retained-suppliers/windows_x64'
-AUTHORITY_DELTA = {'compat/usb_storage/protected_runtime_session.cc': ('0a39c0042ae42c22c19b67e9ff0695c1a3028e194d12cd8c7c80f64302018122', 'a76c16b77e209f78731803e0fee02ece51ac8526d182885a64cdaa5577f40102')}
+AUTHORITY_DELTA = {'compat/usb_storage/protected_runtime_session.cc': ('0a39c0042ae42c22c19b67e9ff0695c1a3028e194d12cd8c7c80f64302018122', 'a0bd26975da214bd5df7f9650f7e7551bc230a75e8a2c9c1a4277e17991da0a1')}
 INSTALLER_DELTA = {'tools/package/usb-broker-runtime-files.iss': ('6c6c9a64be4243da8dd45c1abed2f911937b065720a6bbccf0614d4bca54e8f7', '23550983ecb0cba93b11270699ef897518267ce45a3115e180826318cffa6ce8')}
-FIXTURE_DELTA = {'tests/windows/shell/UsbAuthorityInstaller.ps1': ('724e9178be3cb6e8a3d88c013c770dc236cf3602436a75787e5e408cccf94e01', '6f2e11aef6a846fe61f15503b8e8f43014784ad448d1994d2c654fb3a635a961')}
+FIXTURE_DELTA = {'tests/windows/shell/UsbAuthorityInstaller.ps1': ('724e9178be3cb6e8a3d88c013c770dc236cf3602436a75787e5e408cccf94e01', 'c2a1633b78fbaca5864b56323e2c7e9462d08acde84dc8f62be1b814a05fbfcb')}
+OTHER_SOURCE_DELTA = {'compat/accessibility/uia_client.cc': ('0cad46360be0ebebf46680e9985be5cf058885c5df48d4c63364dd11fb751ea0', '3a9ffa9e236bcc1d9fb08c0dd91c2ea676e59b0f1f9b4b61660847b90936fbc0'), 'tests/accessibility/uia_snapshot_host.cc.in': ('772d82a6e4f857b561af2a598a3bd0c87111780e336e52a4f9e538b67e3d4907', 'd16d8ae33b1d8fd241c8c08ce50d48bdbbe0f023ec8149eb870267235eee51cf'), 'tests/dex-services/com/gesher/server/UnattachedSecurityDevice.java': ('83311410f700f1f71da6d3b32654e301de21ce467b2bfd9789373b0a1d40aab8', '714d14f6687b7306cd371d2b710d9fbe0628669f310ff22463d0efd3e0d81f9e')}
 # This diagnostic intentionally retains the old Java provider/server. It can
 # qualify native archive progress only, never the current Java or whole runtime.
 RETAINED_JAVA = {
@@ -87,8 +88,8 @@ def stage_current(context):
             and not git(checkout, 'status', '--porcelain', '--untracked-files=no'), 'Wrong/modified fresh producer source')
     fresh_tree, source_tree, old_tree = tree(checkout, FRESH['checkout']), tree(SOURCE, CURRENT), tree(OLD, RETAINED)
     changed = {name for name in fresh_tree.keys() | source_tree.keys() if fresh_tree.get(name) != source_tree.get(name)}
-    require(changed == set(FORK_ONLY) | set(AUTHORITY_DELTA) | set(INSTALLER_DELTA) | set(FIXTURE_DELTA), 'Unexpected source difference beyond exact fork adapters and disclosed authority/installer/fixture deltas')
-    for path, (before, after) in (AUTHORITY_DELTA | INSTALLER_DELTA | FIXTURE_DELTA).items():
+    require(changed == set(FORK_ONLY) | set(AUTHORITY_DELTA) | set(INSTALLER_DELTA) | set(FIXTURE_DELTA) | set(OTHER_SOURCE_DELTA), 'Unexpected source difference beyond exact fork adapters and disclosed authority/installer/fixture and explicitly unqualified native-source deltas')
+    for path, (before, after) in (AUTHORITY_DELTA | INSTALLER_DELTA | FIXTURE_DELTA | OTHER_SOURCE_DELTA).items():
         require(hashlib.sha256(committed(checkout, FRESH['checkout'], path)).hexdigest() == before
                 and hashlib.sha256(committed(SOURCE, CURRENT, path)).hexdigest() == after, 'Authority source delta changed')
     for path, expected in FORK_ONLY.items():
@@ -120,7 +121,7 @@ def stage_current(context):
     save('startup-current-component-context.json', dict(
         scope='Entire fresh native supplier; retained Java/boot are not current runtime qualification',
         consumer=context, native_context=FRESH, native_supplier=identity, native_files=inventory,
-        installer_source=CURRENT, fork_only_sha256=FORK_ONLY, authority_delta_sha256=AUTHORITY_DELTA, installer_delta_sha256=INSTALLER_DELTA, fixture_delta_sha256=FIXTURE_DELTA,
+        installer_source=CURRENT, fork_only_sha256=FORK_ONLY, authority_delta_sha256=AUTHORITY_DELTA, installer_delta_sha256=INSTALLER_DELTA, fixture_delta_sha256=FIXTURE_DELTA, not_current_native_source_sha256=OTHER_SOURCE_DELTA,
         unchanged_retained_source_roots=['aosp.lock'],
         retained_java_differences=RETAINED_JAVA,
         framework_build_recipe_changed=source_tree.get('tools/framework/build.py') != old_tree.get('tools/framework/build.py')))
