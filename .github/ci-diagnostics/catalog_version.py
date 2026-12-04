@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/ci'))
 from release_version import REPOSITORY, REPOSITORY_ID, build_version
 
-CATALOG_SHA256 = '19f5e630e54af039cbd3e5e4b152b221b0c3ef1d46ec4f7fa32b55b6b86166a0'
+CATALOG_SHA256 = '19f5f483dba69d82c9526aec8d5abe281467dd45bc5cb4517d8e3c918aa7d083'
 
 if (os.environ.get('GITHUB_ACTIONS') != 'true'
         or os.environ.get('GITHUB_REPOSITORY') != 'palmoni5/gesher'
