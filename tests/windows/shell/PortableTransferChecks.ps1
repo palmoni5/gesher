@@ -77,11 +77,18 @@ function Assert-FixtureOnly {
         throw 'Refusing transfer: unexpected app userdata in the dedicated synthetic profile.'
     }
     $listing = Invoke-TransferApp @('list') 'inspect-current-private-apk-path'
-    $match = [regex]::Match($listing, '(?m)^package:com\.gesher\.portablefixture version .*? \(\d+\) (.+?), \d+ activities,')
-    if (-not $match.Success) { throw 'The actual package service did not report the synthetic APK.' }
+    if ($listing -notmatch "(?m)^package`tcom\.gesher\.portablefixture`t\d+\s*$") {
+        throw 'The actual package service did not report the synthetic APK.'
+    }
+    # The public list receipt deliberately does not disclose private code paths.
+    # Observe ApplicationInfo from the fixture that actually ran, using the
+    # elevated CI host's private log, rather than inventing a relocated path.
+    $trace = Get-Content -LiteralPath (Get-GesherPrivateAppLogForTest $package $profile) -Raw
+    $match = [regex]::Match($trace, '(?m)PortableTransfer code path: (.+?)\r?$')
+    if (-not $match.Success) { throw 'The actual app did not report its loaded ApplicationInfo source path.' }
     $code = $match.Groups[1].Value.Replace('/', '\')
     if ($code -match '^\\mnt\\([a-zA-Z])\\(.*)$') { $code = $Matches[1] + ':\' + $Matches[2] }
-    elseif ($code.StartsWith('\')) { $code = [IO.Path]::GetPathRoot($runtime).TrimEnd('\') + $code }
+    elseif ($code.StartsWith('\')) { $code = [IO.Path]::GetPathRoot($data).TrimEnd('\') + $code }
     $code = [PortablePasswordAutomation]::FullPath($code)
     if (-not $code.StartsWith(([IO.Path]::GetFullPath($data).TrimEnd('\') + '\app\'), [StringComparison]::OrdinalIgnoreCase)) {
         throw 'Synthetic transfer APK code is outside its new private profile.'
@@ -119,7 +126,9 @@ if ($Mode -eq 'Source') {
     # Only after proving the exact single synthetic APK, exercise a real
     # consented desktop/private DPAPI transition in this disposable CI VM.
     $override = Invoke-TransferApp @('app-isolation', $package, 'unisolated') 'approve-synthetic-key-identity-transition' -ApproveSyntheticIsolation
-    if ($script:isolationPrompts -ne 1 -or $override -notmatch 'unisolated') { throw 'The real synthetic isolation approval did not commit.' }
+    if ($script:isolationPrompts -ne 1 -or $override -notmatch '(?m)^app-isolation\tcom\.gesher\.portablefixture\tunisolated\s*$') {
+        throw 'The real synthetic isolation approval did not commit.'
+    }
     $null = Invoke-TransferApp @('launch', $package, '--headless', '--keep-task', '--wait') 'verify-keys-after-real-isolation-transition'
     $text = Get-Content -LiteralPath $appLog -Raw
     if (-not $text.Contains('VERIFY PASS: original AES/HMAC, authorizations, account password/token/data')) {
@@ -127,7 +136,9 @@ if ($Mode -eq 'Source') {
     }
 } else {
     $isolation = Invoke-TransferApp @('app-isolation', $package, 'status') 'require-local-isolation-approval'
-    if ($isolation.Trim() -cne 'isolated') { throw 'A copied source-PC approval enabled desktop access on the target.' }
+    if ($isolation -notmatch '(?m)^app-isolation\tcom\.gesher\.portablefixture\tisolated\s*$') {
+        throw 'A copied source-PC approval enabled desktop access on the target.'
+    }
     $approval = Get-Content -LiteralPath (Join-Path $data 'system/sandbox-opt-outs.properties') -Raw
     if (-not $approval.Contains($package)) { throw 'Import silently discarded the source approval record.' }
 }
