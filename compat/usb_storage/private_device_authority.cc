@@ -111,25 +111,48 @@ struct RealmState {
   std::shared_ptr<PrivateDesktopRealm> realm;
   DWORD session = 0;
   LUID logon{};
+  DWORD stop_error = ERROR_SUCCESS;
 };
 class Authority {
  public:
   Authority(const std::wstring& directory, const std::wstring& executable, HANDLE stop)
       : directory_(directory), executable_(executable), stop_(stop) {}
   DWORD Reap() {
-    std::unique_lock manager(mutex_, std::try_to_lock);
-    if (!manager.owns_lock()) return ERROR_SUCCESS;
-    for (const auto& [name, state] : realms_) {
+    std::vector<std::shared_ptr<RealmState>> states;
+    {
+      std::lock_guard manager(mutex_);
+      for (const auto& [name, state] : realms_) states.push_back(state);
+    }
+    for (const auto& state : states) {
       std::unique_lock realm_lock(state->mutex, std::try_to_lock);
       if (!realm_lock.owns_lock() || !state->realm || state->realm->alive()) continue;
       const DWORD status = state->realm->Stop();
+      const bool recoverable = state->realm->recoverable_stop_error(status);
+      state->stop_error = status;
       state->realm.reset();
-      if (status != ERROR_SUCCESS) return status;
+      if (status != ERROR_SUCCESS && !recoverable) return status;
     }
     return ERROR_SUCCESS;
   }
+  DWORD StopAll() {
+    DWORD result = ERROR_SUCCESS;
+    for (const auto& [name, state] : realms_) {
+      std::lock_guard guard(state->mutex);
+      if (!state->realm) {
+        if (result == ERROR_SUCCESS) result = state->stop_error;
+        continue;
+      }
+      const DWORD status = state->realm->Stop(); state->realm.reset(); state->stop_error = status;
+      if (result == ERROR_SUCCESS && status != ERROR_SUCCESS) result = status;
+    }
+    return result;
+  }
   DWORD Execute(const PrivateDeviceRequest& request, HANDLE primary, HANDLE client, bool elevated,
                 PrivateDeviceReply* reply) {
+    struct ClearUnlock {
+      const PrivateDeviceRequest& request;
+      ~ClearUnlock() { if (request.portable_unlock) request.portable_unlock->Clear(); }
+    } clear_unlock{request};
     DWORD session = 0, bytes = 0;
     if (!GetTokenInformation(primary, TokenSessionId, &session, sizeof(session), &bytes) || !session)
       return ERROR_ACCESS_DENIED;
@@ -184,17 +207,26 @@ class Authority {
     // lock. A reservation never waits behind a starting or stopping realm.
     if (reservation_.value) return ERROR_BUSY;
     manager_lock.unlock();
-    if (state->realm && !state->realm->alive()) { state->realm->Stop(); state->realm.reset(); }
+    if (state->realm && !state->realm->alive()) {
+      const DWORD stopped = state->realm->Stop();
+      const bool recoverable = state->realm->recoverable_stop_error(stopped);
+      state->stop_error = stopped; state->realm.reset();
+      if (stopped != ERROR_SUCCESS && !recoverable) return stopped;
+    }
     if (state->realm && (state->session != session ||
         state->logon.HighPart != stats.AuthenticationId.HighPart ||
         state->logon.LowPart != stats.AuthenticationId.LowPart)) return ERROR_BUSY;
     if (request.operation == PrivateDeviceOperation::kStatus) {
-      reply->output = state->realm ? "ready\n" : "stopped\n";
+      const DWORD committed = state->realm ? ERROR_SUCCESS : CheckPrivateDesktopPortableCommit(directory_, desktop_sid, profile);
+      reply->output = state->realm ? "ready\n" : committed == ERROR_SUCCESS ? "stopped\n" : "stopped (portable data not saved)\n";
       return ERROR_SUCCESS;
     }
     if (request.operation == PrivateDeviceOperation::kShutdown) {
-      if (!state->realm) return ERROR_SUCCESS;
-      DWORD status = state->realm->Stop(); state->realm.reset(); return status;
+      if (!state->realm) {
+        const DWORD committed = CheckPrivateDesktopPortableCommit(directory_, desktop_sid, profile);
+        return committed == ERROR_SUCCESS ? ERROR_SUCCESS : state->stop_error != ERROR_SUCCESS ? state->stop_error : committed;
+      }
+      DWORD status = state->realm->Stop(); state->realm.reset(); state->stop_error = status; return status;
     }
     if (state->realm && request.legacy_documents_drive) return ERROR_ALREADY_INITIALIZED;
     if (!state->realm) {
@@ -211,12 +243,15 @@ class Authority {
         }
       }
       DWORD status = CreatePrivateDesktopRealm(directory_, executable_, session, raw, stop_, profile, elevated,
-          source_drive, request.legacy_documents_drive, request.presentation, client, &created);
+          source_drive, request.legacy_documents_drive, request.presentation, client, request.portable_unlock,
+          &reply->portable_prompt, &created);
       if (status != ERROR_SUCCESS) return status;
       state->realm = std::move(created);
+      state->stop_error = ERROR_SUCCESS;
       state->session = session; state->logon = stats.AuthenticationId;
     }
     const auto realm = state->realm;
+    if (request.portable_unlock) request.portable_unlock->Clear();
     state_lock.unlock();
     return realm->Execute(request, raw, client, reply);
   }
@@ -236,6 +271,7 @@ class Authority {
         header.reserved || header.payload_bytes > kPrivateDeviceMaximumBytes ||
         !wire::Valid(header.operation, header.count))) status = ERROR_INVALID_DATA;
     std::vector<std::byte> payload;
+    struct Erase { std::vector<std::byte>& bytes; ~Erase() { if (!bytes.empty()) SecureZeroMemory(bytes.data(), bytes.size()); } } erase{payload};
     if (status == ERROR_SUCCESS) {
       payload.resize(header.payload_bytes);
       if (!payload.empty()) status = Transfer(pipe, stop_, client.value, payload.data(), header.payload_bytes, false);
@@ -273,16 +309,25 @@ class Authority {
           (window_debug != u"0" && window_debug != u"1"))) status = ERROR_INVALID_DATA;
       request.presentation.surface_trace = surface_trace == u"1";
       request.presentation.window_debug = window_debug == u"1";
+      if (status == ERROR_SUCCESS) {
+        request.portable_unlock = std::make_shared<PortableUnlockSecret>();
+        if (!reader.Read(&request.portable_unlock->value) || request.portable_unlock->value.size() > 2048)
+          status = ERROR_INVALID_DATA;
+        if (request.portable_unlock->value.empty()) request.portable_unlock.reset();
+      }
       for (uint32_t i = 0; status == ERROR_SUCCESS && i < header.count; ++i) {
         std::u16string arg;
         if (!reader.Read(&arg)) { status = ERROR_INVALID_DATA; break; }
         request.arguments.push_back(std::move(arg));
       }
       if (status == ERROR_SUCCESS && !reader.empty()) status = ERROR_INVALID_DATA;
+      if (!payload.empty()) SecureZeroMemory(payload.data(), payload.size());
+      payload.clear();
       if (status == ERROR_SUCCESS) status = Execute(request, raw, client.value, elevated, &result);
     }
     if (result.output.size() > kPrivateDeviceMaximumOutputBytes) { result.output.clear(); status = ERROR_BUFFER_OVERFLOW; }
     wire::Reply response; response.status = status; response.output_bytes = static_cast<uint32_t>(result.output.size());
+    response.portable_prompt = result.portable_prompt;
     if (Transfer(pipe, stop_, client.value, &response, sizeof(response), true) == ERROR_SUCCESS && !result.output.empty())
       Transfer(pipe, stop_, client.value, result.output.data(), response.output_bytes, true);
   }
@@ -312,10 +357,25 @@ DWORD RunPrivateDeviceAuthority(const std::wstring& directory, const std::wstrin
     HANDLE stop; std::vector<Worker>& workers;
     ~Join() { SetEvent(stop); for (auto& worker : workers) if (worker.thread.joinable()) worker.thread.join(); }
   } join{stop, workers};
+  // A large encrypted save may take time. Keep accepting authenticated
+  // requests for other profiles while this worker joins and saves a stopped
+  // realm. Its per-realm lock still excludes a simultaneous restart.
+  std::atomic<DWORD> cleanup_error{ERROR_SUCCESS};
+  struct Reaper {
+    HANDLE stop; std::thread thread;
+    ~Reaper() { SetEvent(stop); if (thread.joinable()) thread.join(); }
+  } reaper{stop, std::thread([&] {
+    DWORD error = ERROR_SUCCESS;
+    try {
+      while (WaitForSingleObject(stop, 250) == WAIT_TIMEOUT) {
+        error = authority.Reap(); if (error != ERROR_SUCCESS) break;
+      }
+    } catch (const std::bad_alloc&) { error = ERROR_NOT_ENOUGH_MEMORY; }
+      catch (...) { error = ERROR_NOT_READY; }
+    if (error != ERROR_SUCCESS) { cleanup_error.store(error); SetEvent(stop); }
+  })};
   bool first = true;
   while (WaitForSingleObject(stop, 0) == WAIT_TIMEOUT) {
-    status = authority.Reap();
-    if (status != ERROR_SUCCESS) break;
     for (auto it = workers.begin(); it != workers.end();) {
       if (it->done->load()) { it->thread.join(); it = workers.erase(it); } else ++it;
     }
@@ -335,10 +395,7 @@ DWORD RunPrivateDeviceAuthority(const std::wstring& directory, const std::wstrin
       if (status == ERROR_IO_PENDING) {
         const HANDLE waits[] = {stop, event.value};
         DWORD waited = WAIT_TIMEOUT;
-        while ((waited = WaitForMultipleObjects(2, waits, FALSE, 250)) == WAIT_TIMEOUT) {
-          const DWORD cleanup = authority.Reap();
-          if (cleanup != ERROR_SUCCESS) { status = cleanup; SetEvent(stop); break; }
-        }
+        waited = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
         if (waited != WAIT_OBJECT_0 + 1) {
           CancelIoEx(pipe.value, &pending); DWORD ignored = 0; GetOverlappedResult(pipe.value, &pending, &ignored, TRUE);
           if (status == ERROR_IO_PENDING) status = ERROR_SUCCESS;
@@ -358,8 +415,10 @@ DWORD RunPrivateDeviceAuthority(const std::wstring& directory, const std::wstrin
     status = ERROR_SUCCESS;
   }
   SetEvent(stop);
+  reaper.thread.join();
   for (auto& worker : workers) if (worker.thread.joinable()) worker.thread.join();
-  return status;
+  const DWORD stopped = authority.StopAll();
+  return status != ERROR_SUCCESS ? status : cleanup_error.load() != ERROR_SUCCESS ? cleanup_error.load() : stopped;
 } catch (const std::bad_alloc&) { return ERROR_NOT_ENOUGH_MEMORY; }
   catch (const std::system_error&) { return ERROR_NOT_READY; }
 } // namespace gesher::usb_storage

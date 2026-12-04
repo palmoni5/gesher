@@ -3,8 +3,12 @@
 #include <windows.h>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
+#include <span>
+#include <cstddef>
 namespace gesher::usb_storage {
+class PortableDataKey;
 struct PrivateDataMigration {
   // Trusted authority derives these from the actual desktop token/profile and
   // sealed private realm. None is a guest-controlled privileged source path.
@@ -33,6 +37,19 @@ DWORD MigratePrivateData(const PrivateDataMigration& migration);
 // probes. No plaintext file or machine-scope protection is used.
 DWORD RewrapPrivateDataBlob(HANDLE desktop_token, HANDLE private_token,
     const std::vector<BYTE>& record, std::vector<BYTE>* result);
+
+// LocalSystem authority only, after stopping every writer of this private
+// profile. Source is derived by the authority, never a desktop-selected dump
+// path. The output is already opened under the desktop token and receives only
+// ciphertext. This creates a snapshot; the caller owns atomic publication.
+DWORD WritePortablePrivateData(const std::wstring& source_data, HANDLE private_token, PSID system_server_sid,
+    HANDLE encrypted_output, const PortableDataKey& key, const std::function<bool()>& cancelled = {},
+    const std::function<DWORD(std::wstring_view, HANDLE*)>& key_identity = {});
+// Destination is a fresh, empty authority-private staging directory. Success
+// authenticates the complete archive but does not publish or admit it. Failure
+// invalidates the whole staging generation, including any verified prefix.
+DWORD ReadPortablePrivateData(HANDLE encrypted_input, const PortableDataKey& key, HANDLE private_token,
+    PSID system_server_sid, const std::wstring& staging_data);
 enum class PrivatePackageMode { kPrivate, kDesktop, kPendingPrivate, kPendingDesktop };
 struct PrivatePackageTransition {
   std::wstring data_root, package, owner, journal_directory;

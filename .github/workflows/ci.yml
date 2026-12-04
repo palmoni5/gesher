@@ -1500,7 +1500,7 @@ jobs:
           ninja -C out thread_watch_clock_test dlopen_errors_test
           ninja -C out
           # Native fixtures are CI-only; none is installed by gesher.iss.
-          ninja -C out native_network_policy_test desktop_filesystem_host_test desktop_media_host_test install_pipe_test account_chooser_test window_promotion_test permission_dialog_test device_admin_dialog_test compiler_admission_test private_data_migration_test protected_owner_revocation_test private_system_view_acl_test binder_protected_admission_test raw_dns_transport_test binder_legacy_name_resolution_test package_resources_broker_test loopback_relay_test loopback_datagram_test retained_socket_fork_test loopback_relay_frames_test relay_worker_exit_test canonical_file_name_test window_frame_test private_device_launcher_test
+          ninja -C out native_network_policy_test desktop_filesystem_host_test desktop_media_host_test install_pipe_test account_chooser_test window_promotion_test permission_dialog_test device_admin_dialog_test compiler_admission_test private_data_migration_test protected_owner_revocation_test portable_data_cipher_test portable_data_archive_test private_system_view_acl_test binder_protected_admission_test raw_dns_transport_test binder_legacy_name_resolution_test package_resources_broker_test loopback_relay_test loopback_datagram_test retained_socket_fork_test loopback_relay_frames_test relay_worker_exit_test canonical_file_name_test window_frame_test private_device_launcher_test
           "$GESHER_BUILD_LLVM/bin/llvm-readobj" --coff-imports out/raw_dns_probe.exe > out/raw_dns_probe.imports.txt
           cat out/raw_dns_probe.imports.txt
           if grep -Ei 'Name: (USER32|SHELL32|WS2_32|FWPUCLNT)\.dll' out/raw_dns_probe.imports.txt; then
@@ -2085,6 +2085,10 @@ jobs:
           & .\dist\private_device_launcher_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\dist\private_data_migration_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/test_portable_data_cipher.py --fixture dist/portable_data_cipher_test.exe --java-home "$env:JAVA_HOME"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\dist\portable_data_archive_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $ownerTree = Join-Path $env:RUNNER_TEMP ('gesher-owner-tree-' + [guid]::NewGuid().ToString('N'))
           & .\dist\protected_owner_revocation_test.exe $ownerTree
@@ -3503,6 +3507,7 @@ jobs:
           path: |
             ${{ runner.temp }}/gesher-media/**/*.wav
             ${{ runner.temp }}/gesher-media/**/*.txt
+            ${{ runner.temp }}/gesher-media3/record-*.txt
           if-no-files-found: warn
           retention-days: 7
 
@@ -3539,6 +3544,7 @@ jobs:
             ${{ runner.temp }}/gesher-root/devsvc-toast-*-projection.jsonl
             ${{ runner.temp }}/gesher-root/logs/system_server.log
             ${{ runner.temp }}/gesher-root/logs-windows3/*.log
+            ${{ runner.temp }}/gesher-root/logs-app-window-lifetime-*/*.log
             ${{ runner.temp }}/gesher-root/logs-windows3-shared/*.log
             ${{ runner.temp }}/gesher-root/logs-web3/*.log
             ${{ runner.temp }}/gesher-root/web3-native-fixture-*/native-assets.json
@@ -3974,10 +3980,63 @@ jobs:
         shell: pwsh
         run: tools/net-tcp-priority/run-component.ps1 -ForkDiagnostic:($env:TCP_EVIDENCE_SCOPE -ceq 'fork-diagnostic')
 
+  portable-transfer-source:
+    needs: [plan, source-identity, package, framework]
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'portable-transfer-source') }}
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify same-run packaged runtime and signed synthetic fixture
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python tools/ci/artifact_receipt.py --name gesher-setup --producer package --destination transfer-installer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/ci/artifact_receipt.py --name framework --producer "framework / framework" --destination transfer-framework
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Seed a fresh single-APK synthetic profile through actual Android APIs
+        shell: pwsh
+        run: |
+          tests/windows/shell/PortableTransferChecks.ps1 -Mode Source -InstallerDirectory transfer-installer -FixtureApk transfer-framework/portable-transfer.apk -TransferDirectory "$env:RUNNER_TEMP/gesher-synthetic-transfer-export"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-synthetic-transfer
+          path: ${{ runner.temp }}/gesher-synthetic-transfer-export/
+          if-no-files-found: error
+          retention-days: 3
+
+  portable-transfer-target:
+    needs: [plan, source-identity, package, portable-transfer-source]
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'portable-transfer-target') }}
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify same-run runtime and dedicated synthetic source snapshot
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python tools/ci/artifact_receipt.py --name gesher-setup --producer package --destination transfer-installer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/ci/artifact_receipt.py --name portable-synthetic-transfer --producer portable-transfer-source --destination transfer-input
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Unlock on another Windows host and use the original keys and account
+        shell: pwsh
+        run: tests/windows/shell/PortableTransferChecks.ps1 -Mode Target -InstallerDirectory transfer-installer -TransferDirectory transfer-input
+
   ci-required:
     name: ci-required
     if: always()
-    needs: [plan, source-identity, automerge-script, network-cost-client, windows-host-contracts, windows-protected-launch-unobserved, api37-report-tests, union-tsf, union-services, union-native-blocking, artifact-preflight, build-framework-assets, build, native3-locks-reference, native3-locks-regression, framework, native-libs, bluetooth, exec, libs, arm64, native2, posix, graphics, angle, webview, boot-image, media, surfaces, asm-port, package, e2e, core-suppliers, test-shards, test, web3-query-regression, binder2-sg-fixtures, binder2-sg-regression, compile, linux-reference, supplier-correlation, windows]
+    needs: [plan, source-identity, automerge-script, network-cost-client, windows-host-contracts, windows-protected-launch-unobserved, api37-report-tests, union-tsf, union-services, union-native-blocking, artifact-preflight, build-framework-assets, build, native3-locks-reference, native3-locks-regression, framework, native-libs, bluetooth, exec, libs, arm64, native2, posix, graphics, angle, webview, boot-image, media, surfaces, asm-port, package, portable-transfer-source, portable-transfer-target, e2e, core-suppliers, test-shards, test, web3-query-regression, binder2-sg-fixtures, binder2-sg-regression, compile, linux-reference, supplier-correlation, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
